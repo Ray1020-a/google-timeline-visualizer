@@ -16,6 +16,8 @@ const FEWEST_LEGS = 12;
 /** Without a recorded visit, a stop must be this far from every visit, or this long. */
 const UNRECORDED_KM = 60;
 const UNRECORDED_MINUTES = 40;
+/** A neighbouring town reached in fewer of the moves than this is an outing, not a commute. */
+const RARE_SHARE = 0.08;
 /** At most this many stray fixes in a row, reached faster than any road or a slow train allows. */
 const STRAY_FIXES = 3;
 const ROAD_KMH = 160;
@@ -335,18 +337,20 @@ function chooseLegs(points: GeoPoint[], distances: number[], stays: Stay[], find
   const home = [...timeIn].filter(([name]) => name.length === 2).sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
   // Every city reached abroad is kept, on a second visit too.
   const abroad = new Set<Leg>();
-  /** Another visit to a town well away from home. Leaving these out makes the order look wrong. */
+  /** Another visit to a town well away from home, or to a nearby one seldom visited. Leaving these out makes the order look wrong. */
   const outing = new Set<Leg>();
   const spots = [0];
   const newPlace = new Set<Leg>();
   const newSpot = new Set<Leg>();
   // A short halt at the edge of a county is not the arrival people remember.
   const longestIn = new Map<string, number>();
+  const arrivals = new Map<string, number>();
+  for (const leg of legs) if (nameOf(leg.to) !== nameOf(leg.from)) arrivals.set(nameOf(leg.to), (arrivals.get(nameOf(leg.to)) ?? 0) + 1);
   for (const leg of legs) longestIn.set(nameOf(leg.to), Math.max(longestIn.get(nameOf(leg.to)) ?? 0, leg.stayAfter));
   for (const leg of legs) {
     const key = nameOf(leg.to);
     if (key && key.slice(0, 2) !== home && key !== nameOf(leg.from)) { abroad.add(leg); leg.weight += 2; }
-    else if (key && key !== nameOf(leg.from) && key !== nameOf(base) && apart(base, leg.to) > 25) { outing.add(leg); leg.weight += 1; }
+    else if (key && key !== nameOf(leg.from) && key !== nameOf(base) && (apart(base, leg.to) > 25 || (apart(base, leg.to) > 3 && arrivals.get(key)! <= legs.length * RARE_SHARE))) { outing.add(leg); leg.weight += 1; }
     if (key && !names.has(key) && leg.stayAfter >= Math.min(60, longestIn.get(key)! / 4)) { names.add(key); newPlace.add(leg); leg.weight += 4; }
     if (spots.every((spot) => apart(spot, leg.to) > NEW_SPOT_KM)) {
       spots.push(leg.to);

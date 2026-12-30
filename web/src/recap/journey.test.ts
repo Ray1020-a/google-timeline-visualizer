@@ -166,6 +166,14 @@ describe('recorded visits', () => {
     const train = [0, 1, 2, 3, 4, 5].map((i) => ({ instant: new Date(Date.UTC(2026, 0, 1, 0, i * 10)), latitude: 25 - i * 0.42, longitude: 121.3 - i * 0.2 }));
     expect(steady(train)).toEqual(train);
   });
+  it('stops on every outing to the town next door, but not on every commute', () => {
+    const work: Call = ['新北', 25.0143, 121.4637, 8];
+    const days: Call[] = [];
+    for (let i = 0; i < 80; i += 1) days.push(HOME, i % 20 === 10 ? ['桃園', 24.99, 121.36, 2] : work);
+    const names = rests(buildJourney(exported(days, false), find));
+    expect(names.filter((name) => name === '桃園')).toHaveLength(4);
+    expect(names.length).toBeLessThan(40);
+  });
   it('does not name a county the line only crosses', () => {
     const journey = buildJourney(exported([HOME, ['新竹', 24.8039, 120.9647, 5]], false), find);
     expect(named(journey)).toEqual(['台北', '新竹']);
