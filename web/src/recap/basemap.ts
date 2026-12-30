@@ -1,9 +1,16 @@
-import { Map as LibreMap, setWorkerUrl } from 'maplibre-gl';
+import { Map as LibreMap, setWorkerCount, setWorkerUrl } from 'maplibre-gl';
 import type { LayerSpecification, StyleSpecification, VectorTileSource } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import type { CameraPose } from './journey';
 
 setWorkerUrl(workerUrl);
+
+/** Phones end a page that uses much memory, without a word, so everything that holds on to it is kept small there. */
+export const onPhone = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) <= 1024;
+if (onPhone) setWorkerCount(1);
+/** Tiles kept after they leave the frame. Hundreds of them cost over a gigabyte. */
+const LEAN_TILES = 20;
+const PREVIEW_TILES = 200;
 
 export const MAP_CREDIT = '© OpenStreetMap contributors · OpenMapTiles · OpenFreeMap';
 const TILE_SOURCE = 'https://tiles.openfreemap.org/planet';
@@ -72,7 +79,7 @@ export class Basemap {
   private stuck = false;
   private stuckFor = 0;
 
-  constructor(palette: MapPalette, width: number, height: number, pose: CameraPose) {
+  constructor(palette: MapPalette, width: number, height: number, pose: CameraPose, lean = onPhone) {
     const ratio = Math.min(width, height) / LAYOUT_SHORT_EDGE;
     this.shortEdge = LAYOUT_SHORT_EDGE;
     this.container.setAttribute('aria-hidden', 'true');
@@ -84,7 +91,7 @@ export class Basemap {
       container: this.container, style: buildStyle(palette), interactive: false, attributionControl: false,
       ...this.view(pose), minZoom: -2, maxZoom: 18, pixelRatio: ratio, maxCanvasSize: [width, height],
       transformConstrain: (center, zoom) => ({ center, zoom }),
-      fadeDuration: 0, renderWorldCopies: true, maxTileCacheSize: 600,
+      fadeDuration: 0, renderWorldCopies: true, maxTileCacheSize: lean ? LEAN_TILES : PREVIEW_TILES,
       canvasContextAttributes: { preserveDrawingBuffer: true, antialias: true },
     });
     this.map.on('error', (event) => { this.lastError = event.error?.message ?? 'map error'; });

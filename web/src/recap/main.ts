@@ -7,7 +7,7 @@ import { sweepOrphanOpfsExports } from '../opfs-storage';
 import type { GeoPoint } from '../types';
 import type { VideoAspectRatio } from '../video-format';
 import { createBrowserExportWakeLock } from '../wake-lock';
-import { Basemap, MapUnavailableError } from './basemap';
+import { Basemap, MapUnavailableError, onPhone } from './basemap';
 import { exportRecap, UnsupportedVideoError } from './export';
 import { buildCamera, buildJourney, VIDEO_LENGTHS } from './journey';
 import type { CameraPose, Journey, VideoLength } from './journey';
@@ -273,6 +273,19 @@ async function discardResult(): Promise<void> {
   await result.release().catch(() => undefined);
 }
 
+/** Remembers an export in progress. If the phone ends the page for lack of memory, nothing else can tell. */
+const EXPORT_MARK = 'recap-export';
+function markExport(quality: string | null): void {
+  try { if (quality) sessionStorage.setItem(EXPORT_MARK, quality); else sessionStorage.removeItem(EXPORT_MARK); } catch { /* Storage may be off. */ }
+}
+function recoverExport(): void {
+  let quality: string | null = null;
+  try { quality = sessionStorage.getItem(EXPORT_MARK); } catch { /* Storage may be off. */ }
+  markExport(null);
+  if (onPhone || quality) ui.quality.value = '720-30';
+  if (quality) say(`上次製作到一半，網頁被瀏覽器中止了，通常是記憶體不足。請重新選擇檔案再試；${quality === '720-30' ? '可以關掉其他分頁，或縮短影片長度' : '畫質已改成 720p'}。`, true);
+}
+
 async function makeVideo(): Promise<void> {
   if (!journey || !period || exporting) return;
   stop();
@@ -285,6 +298,7 @@ async function makeVideo(): Promise<void> {
   map?.dispose();
   map = null;
   let began = performance.now();
+  markExport(ui.quality.value);
   try {
     await lock.acquire();
     const [shortEdge, frameRate] = ui.quality.value.split('-').map(Number);
@@ -328,6 +342,7 @@ async function makeVideo(): Promise<void> {
   } catch (error) {
     if (aborted(error)) say('已取消。'); else { console.error(error); say(describe(error), true); }
   } finally {
+    markExport(null);
     await lock.release().catch(() => undefined);
     exporting = null;
     ui.settings.disabled = ui.file.disabled = ui.demo.disabled = ui.export.disabled = ui.seek.disabled = ui.play.disabled = false;
@@ -389,5 +404,6 @@ ui.seek.addEventListener('input', () => {
 });
 ui.export.addEventListener('click', () => { void makeVideo(); });
 ui.cancel.addEventListener('click', () => exporting?.abort());
-window.addEventListener('pagehide', () => { exporting?.abort(); void discardResult(); });
+recoverExport();
+window.addEventListener('pagehide', () => { markExport(null); exporting?.abort(); void discardResult(); });
 void sweepOrphanOpfsExports().catch(() => undefined);

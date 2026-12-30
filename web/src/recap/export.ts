@@ -1,7 +1,7 @@
 import { ALL_FORMATS, BufferSource, CanvasSource, EncodedAudioPacketSource, EncodedPacketSink, Input, Mp4OutputFormat, Output, Quality, StreamTarget } from 'mediabunny';
 import { createMp4OutputSink, MemoryMp4Sink } from '../mp4-sink';
 import type { Mp4ExportResult } from '../mp4-sink';
-import { buildVideoFormat, estimatedOutputBytes, fitFormatToOutputLimit, MAX_OPFS_OUTPUT_BYTES, probeVideoFormat } from '../video-format';
+import { buildVideoFormat, estimatedOutputBytes, fitFormatToOutputLimit, MAX_OPFS_OUTPUT_BYTES, MAX_OUTPUT_BYTES, probeVideoFormat } from '../video-format';
 import type { VideoAspectRatio } from '../video-format';
 import { Basemap } from './basemap';
 import { buildCamera } from './journey';
@@ -29,13 +29,19 @@ export interface RecapExport {
 
 export async function exportRecap(options: RecapExport): Promise<Mp4ExportResult> {
   const { journey, theme, texts, signal } = options;
-  const format = fitFormatToOutputLimit(buildVideoFormat(options.aspect, options.shortEdge, options.frameRate), journey.seconds, MAX_OPFS_OUTPUT_BYTES);
-  const codec = await probeVideoFormat(format);
+  let format = fitFormatToOutputLimit(buildVideoFormat(options.aspect, options.shortEdge, options.frameRate), journey.seconds, MAX_OPFS_OUTPUT_BYTES);
+  let codec = await probeVideoFormat(format);
   if (!codec) throw new UnsupportedVideoError();
   const sink = await createMp4OutputSink({
     maxBytes: MAX_OPFS_OUTPUT_BYTES, estimatedBytes: estimatedOutputBytes(format, journey.seconds), signal,
-    ...(options.inMemory ? { sinkFactory: () => new MemoryMp4Sink(MAX_OPFS_OUTPUT_BYTES) } : {}),
+    ...(options.inMemory ? { sinkFactory: () => new MemoryMp4Sink() } : {}),
   });
+  if (sink.kind === 'memory') {
+    // No private storage, as in Safari's private windows. Memory holds far less, so the picture is compressed to fit.
+    format = fitFormatToOutputLimit(format, journey.seconds, MAX_OUTPUT_BYTES);
+    codec = await probeVideoFormat(format);
+    if (!codec) { await sink.abort(); throw new UnsupportedVideoError(); }
+  }
   const canvas = document.createElement('canvas');
   canvas.width = format.width;
   canvas.height = format.height;
@@ -43,7 +49,7 @@ export async function exportRecap(options: RecapExport): Promise<Mp4ExportResult
   let map: Basemap | null = null;
   let output: Output | null = null;
   try {
-    map = new Basemap(theme.map, format.width, format.height, camera(0));
+    map = new Basemap(theme.map, format.width, format.height, camera(0), true);
     const frames = journey.seconds * format.frameRate;
     output = new Output({
       format: new Mp4OutputFormat({ fastStart: 'reserve' }),
