@@ -202,6 +202,20 @@ describe('recorded visits', () => {
   });
 });
 
+describe('summary', () => {
+  const summary = (names: string[]) => {
+    const spots: Record<string, [number, number]> = { 台北: [25.0143, 121.55], 桃園: [24.9937, 121.301], 綠島: [22.662, 121.49], 台東: [22.7554, 121.15], 漢堡: [53.5511, 9.9937], 柏林: [52.52, 13.405] };
+    return buildJourney(names.flatMap((name, i) => [0, 5].map((hour) => ({ instant: new Date(Date.UTC(2026, 0, 1 + i, hour)), latitude: spots[name][0], longitude: spots[name][1] }))), find).summary;
+  };
+  it('counts a visit on each arrival, not for each day spent there', () => {
+    expect(summary(['台北', '台北', '桃園', '台北', '桃園', '台北'])).toEqual({ counties: 2, abroad: 0, top: [{ name: '台北', country: 'TW', times: 3 }, { name: '桃園', country: 'TW', times: 2 }] });
+  });
+  it('puts islands in their county and keeps cities abroad apart', () => {
+    expect(summary(['台北', '台東', '綠島', '台北', '漢堡', '柏林', '台北'])).toMatchObject({ counties: 2, abroad: 2, top: [{ name: '台北', times: 3 }, { name: '台東', times: 1 }, { times: 1 }] });
+    expect(summary(['漢堡', '柏林', '漢堡'])).toMatchObject({ counties: 0, abroad: 2, top: [{ name: '漢堡', times: 2 }, { name: '柏林', times: 1 }] });
+  });
+});
+
 describe('order', () => {
   const visits = (journey: typeof year) => journey.countries.flatMap((country) => country.places);
   it('closes with places in the order they were reached, not by length of stay', () => {

@@ -1,3 +1,4 @@
+import { TITLE_SECONDS } from './journey';
 import { countryName } from './places';
 import { FONT, Stage, clamp, ease, inOut, noise } from './stage';
 import type { MapPalette } from './basemap';
@@ -61,6 +62,45 @@ function drawRecap(s: Stage, options: RecapLayoutOptions, draw: (item: RecapItem
     s.c.save(); s.c.globalAlpha *= shown; draw(item, shown, layout.count); s.c.restore();
   }
 }
+interface StatsStyle {
+  family: string; weight: number; ink: string; accent: string; soft: string;
+  /** Paints what the numbers sit on. The box is already sized to them. */
+  back: (x: number, y: number, w: number, h: number) => void;
+  write?: (text: string, x: number, y: number, size: number, align: CanvasTextAlign, max: number, color: string) => void;
+  /** Replaces how a place name is set, for lettering that is not plain text. */
+  name?: (text: string, x: number, y: number, max: number, age: number) => void;
+  /** Appears at once instead of fading, for the pixel style. */
+  hard?: boolean;
+}
+/** How many places, and the three gone to most often. */
+function drawStats(s: Stage, style: StatsStyle): void {
+  const { u } = s; const { counties, abroad, top } = s.journey.summary;
+  const age = s.time - TITLE_SECONDS;
+  const write = style.write ?? ((text, x, y, size, align, max, color) => { s.fit(text, max, size, style.family, style.weight); s.c.fillStyle = color; s.write(text, x, y, align); });
+  layer(s, style.hard ? Number(s.stats > 0.5) : s.stats, () => {
+    const both = counties > 0 && abroad > 0;
+    const middle = both ? 385 : 335;
+    const w = 860 * u; const h = (middle + 250 + (top.length - 1) * 105) * u; const x = (s.w - w) / 2; const y = s.h * 0.48 - h / 2;
+    style.back(x, y, w, h);
+    const appear = (delay: number): number => (style.hard ? Number(age > delay) : ease((age - delay) / 0.4));
+    write('這段時間去了', s.w / 2, y + 80 * u, 50 * u, 'center', w * 0.8, style.soft);
+    const number = String(Math.round((counties || abroad) * ease(age / 0.7))); const unit = counties ? '個縣市' : '個國外城市';
+    s.c.letterSpacing = '0px'; s.font(210 * u, style.family, style.weight); const nw = s.c.measureText(String(counties || abroad)).width; s.font(76 * u, style.family, style.weight); const left = s.w / 2 - (nw + 26 * u + s.c.measureText(unit).width) / 2;
+    write(number, left + nw, y + 215 * u, 210 * u, 'right', w, style.accent);
+    write(unit, left + nw + 26 * u, y + 250 * u, 76 * u, 'left', w, style.ink);
+    if (both) layer(s, s.c.globalAlpha * appear(0.3), () => write(`和 ${abroad} 個國外城市`, s.w / 2, y + 352 * u, 50 * u, 'center', w * 0.8, style.ink));
+    const heading = top.every((place) => place.country === 'TW') ? '最常去的縣市' : counties ? '最常去的地方' : '最常去的城市';
+    layer(s, s.c.globalAlpha * appear(0.45), () => write(heading, s.w / 2, y + (middle + 65) * u, 50 * u, 'center', w * 0.8, style.soft));
+    top.forEach((place, i) => {
+      const at = 0.6 + i * 0.2; const row = y + (middle + 165 + i * 105) * u;
+      layer(s, s.c.globalAlpha * appear(at), () => {
+        write(String(i + 1), x + 105 * u, row, 60 * u, 'center', 90 * u, style.accent);
+        if (style.name) style.name(place.name, x + 175 * u, row, 400 * u, age - at); else write(place.name, x + 175 * u, row, 78 * u, 'left', 400 * u, style.ink);
+        write(`${place.times.toLocaleString('en-US')} 次`, x + w - 80 * u, row, 60 * u, 'right', 220 * u, style.ink);
+      });
+    });
+  });
+}
 const captionY = (s: Stage): number => s.h * (s.h > s.w * 1.3 ? 0.80 : 0.79);
 
 /* 1 ------------------------------------------------------------ 古地圖 */
@@ -110,6 +150,7 @@ const atlas: Theme = {
       s.fit(s.texts.title, 740 * u, 108 * u, FONT.serif, 700, 0.06); s.write(s.texts.title, w / 2, h * 0.445, 'center');
       s.fit(s.texts.period, 700 * u, 36 * u, FONT.serif, 400, 0.12); s.write(s.texts.period, w / 2, h * 0.445 + 100 * u, 'center');
     });
+    drawStats(s, { family: FONT.serif, weight: 700, ink: INK, accent: '#a63a24', soft: '#7a5638', back: (_x, y, bw, bh) => cartouche(y + bh / 2, bw, bh) });
     const cap = s.caption();
     layer(s, s.travel, () => {
       compass(w - 150 * u, 160 * u, 78 * u);
@@ -169,6 +210,7 @@ const neon: Theme = {
       tube(s.texts.period, w / 2, h * 0.46 + 128 * u, 42, '#35e6ff', w - 220 * u);
       c.strokeStyle = '#35e6ff'; c.lineWidth = 5 * u; glow(s, '#35e6ff', 24, () => { box(s, 70 * u, h * 0.46 - 160 * u, w - 140 * u, 370 * u, 46 * u); c.stroke(); });
     });
+    drawStats(s, { family: FONT.round, weight: 600, ink: '#ff3d9a', accent: '#35e6ff', soft: '#35e6ff', back: (x, y, bw, bh) => { veil(s, '#070516', 0.6 * s.stats); c.strokeStyle = '#35e6ff'; c.lineWidth = 5 * u; glow(s, '#35e6ff', 24, () => { box(s, x, y, bw, bh, 46 * u); c.stroke(); }); }, write: (text, x, y, size, align, max, color) => tube(text, x, y, size / u, color, max, align) });
     const cap = s.caption();
     layer(s, s.travel, () => {
       tube(s.date, 72 * u, 100 * u, 38, '#35e6ff', 500 * u, 'left');
@@ -220,6 +262,7 @@ const scrapbook: Theme = {
       c.fillStyle = '#5c4436'; s.fit(s.texts.title, 740 * u, 118 * u, FONT.hand, 700); s.write(s.texts.title, 0, -16 * u, 'center'); c.fillStyle = '#f0785a'; s.fit(s.texts.period, 700 * u, 42 * u, FONT.hand, 600); s.write(s.texts.period, 0, 100 * u, 'center'); c.restore();
       tape(w / 2, y - 252 * u, 300 * u, 72 * u, TAPE[2], 0.03, () => undefined);
     });
+    drawStats(s, { family: FONT.hand, weight: 700, ink: '#5c4436', accent: '#f0785a', soft: '#5f9a86', back: (x, y, bw, bh) => { c.save(); c.shadowColor = 'rgba(90,60,40,.35)'; c.shadowBlur = 40 * u; c.fillStyle = '#fffdf6'; c.fillRect(x, y, bw, bh); c.restore(); tape(w / 2, y, 300 * u, 66 * u, TAPE[1], -0.03, () => undefined); } });
     const cap = s.caption();
     layer(s, s.travel, () => {
       tape(210 * u, 104 * u, 300 * u, 66 * u, TAPE[1], -0.04, () => { c.fillStyle = '#4c4a3c'; s.font(35 * u, FONT.hand, 600); s.write(s.date, 0, 2 * u, 'center'); });
@@ -252,11 +295,12 @@ const minimal: Theme = {
   },
   overlay: (s) => {
     const { c, u, w, h } = s; const m = 80 * u;
-    const shade = c.createLinearGradient(0, h * 0.6, 0, h); shade.addColorStop(0, 'rgba(247,247,245,0)'); shade.addColorStop(0.75, 'rgba(247,247,245,.94)'); layer(s, 1 - s.intro, () => { c.fillStyle = shade; c.fillRect(0, h * 0.6, w, h * 0.4); });
+    const shade = c.createLinearGradient(0, h * 0.6, 0, h); shade.addColorStop(0, 'rgba(247,247,245,0)'); shade.addColorStop(0.75, 'rgba(247,247,245,.94)'); layer(s, 1 - Math.max(s.intro, s.stats), () => { c.fillStyle = shade; c.fillRect(0, h * 0.6, w, h * 0.4); });
     layer(s, s.intro, () => {
       veil(s, '#f7f7f5', 0.9 * s.intro); c.fillStyle = '#111'; const slide = (1 - ease(s.time / 0.8)) * 60 * u; s.fit(s.texts.title, w - m * 2, 176 * u, FONT.sans, 700, -0.02); s.write(s.texts.title, m, h * 0.47 + slide);
       s.font(38 * u, FONT.sans); c.letterSpacing = '0px'; c.fillStyle = '#777'; s.write(s.texts.period, m, h * 0.47 + 140 * u + slide); c.fillStyle = '#ff3b1f'; c.fillRect(m, h * 0.47 - 160 * u, 110 * u * ease(s.time / 0.9), 10 * u);
     });
+    drawStats(s, { family: FONT.sans, weight: 700, ink: '#111', accent: '#ff3b1f', soft: '#777', back: () => veil(s, '#f7f7f5', 0.92 * s.stats) });
     const cap = s.caption();
     layer(s, s.travel, () => {
       c.fillStyle = '#111'; s.font(32 * u, FONT.sans, 500); c.letterSpacing = `${1.5 * u}px`; s.write(s.date, m, 100 * u);
@@ -289,6 +333,7 @@ const film: Theme = {
     const { c, u, w, h } = s; vignette(s, '30,18,8', 0.72);
     const stamp = (text: string, x: number, y: number, size: number, align: CanvasTextAlign, max: number): void => { s.fit(text, max, size * u, FONT.mono, 600, 0.06); c.save(); c.shadowColor = '#ff5a14'; c.shadowBlur = 16 * u; c.fillStyle = '#ffa24a'; s.write(text, x, y, align); c.restore(); };
     layer(s, s.intro, () => { veil(s, '#1a120c', 0.5 * s.intro); c.fillStyle = '#fff1d8'; s.fit(s.texts.title, w - 300 * u, 124 * u, FONT.serif, 700, 0.08); s.write(s.texts.title, w / 2, h * 0.46, 'center'); stamp(s.texts.period, w / 2, h * 0.46 + 122 * u, 40, 'center', w - 300 * u); });
+    drawStats(s, { family: FONT.serif, weight: 700, ink: '#fff1d8', accent: '#ffa24a', soft: '#e0c79e', back: () => veil(s, '#1a120c', 0.72 * s.stats) });
     const cap = s.caption();
     layer(s, s.travel, () => {
       if (!cap) return; const y = captionY(s); layer(s, clamp(cap.age / 0.3 + 0.1), () => { c.save(); c.shadowColor = 'rgba(20,10,0,.8)'; c.shadowBlur = 26 * u; c.fillStyle = '#fff6e4'; s.fit(cap.text, w - 320 * u, (cap.moving ? 84 : 118) * u, FONT.serif, 700, 0.1); s.write(cap.text, 138 * u, y - 20 * u); s.font(36 * u, FONT.serif, 500); c.letterSpacing = `${6 * u}px`; s.write(countryName(cap.country), 142 * u, y + 66 * u); c.restore(); });
@@ -325,6 +370,7 @@ const pixel: Theme = {
     const panel = (x: number, y: number, pw: number, ph: number): void => { c.fillStyle = '#f8f8f8'; c.fillRect(x, y, pw, ph); c.fillStyle = '#141424'; c.fillRect(x + 8 * u, y + 8 * u, pw - 16 * u, ph - 16 * u); };
     const typed = (text: string, age: number): string => [...text].slice(0, Math.ceil(Math.max(0, age) * 16)).join('');
     layer(s, s.intro > 0.5 ? 1 : 0, () => { panel(70 * u, h * 0.46 - 200 * u, w - 140 * u, 400 * u); c.fillStyle = '#ffd640'; s.fit(s.texts.title, w - 260 * u, 116 * u, FONT.sans, 700); s.write(s.texts.title, w / 2, h * 0.46 - 50 * u, 'center'); c.fillStyle = '#f8f8f8'; s.fit(s.texts.period, w - 260 * u, 52 * u, FONT.sans, 600); s.write(s.texts.period, w / 2, h * 0.46 + 55 * u, 'center'); if (Math.floor(s.time * 3) % 2 === 0) { s.font(48 * u, FONT.sans, 700); c.fillStyle = '#5ca0f0'; s.write('▶ 出發', w / 2, h * 0.46 + 135 * u, 'center'); } });
+    drawStats(s, { family: FONT.sans, weight: 700, ink: '#f8f8f8', accent: '#ffd640', soft: '#5ca0f0', back: panel, hard: true });
     const cap = s.caption();
     layer(s, s.travel > 0.5 ? 1 : 0, () => {
       panel(40 * u, 40 * u, 420 * u, 96 * u); c.fillStyle = '#f8f8f8'; s.font(50 * u, FONT.sans, 700); s.write(s.date, 250 * u, 89 * u, 'center');
@@ -355,6 +401,7 @@ const blueprint: Theme = {
       veil(s, '#123c82', 0.72 * s.intro); const grow = ease(s.time / 0.9); const half = (w / 2 - 110 * u) * grow; const y = h * 0.46; c.strokeStyle = '#fff'; c.lineWidth = 2.4 * u; c.beginPath(); c.moveTo(w / 2 - half, y + 105 * u); c.lineTo(w / 2 + half, y + 105 * u); for (const d of [-1, 1]) { c.moveTo(w / 2 + d * half, y + 85 * u); c.lineTo(w / 2 + d * half, y + 125 * u); } c.stroke();
       c.fillStyle = '#fff'; s.fit(s.texts.title, w - 260 * u, 128 * u, FONT.sans, 300, 0.06); s.write(s.texts.title, w / 2, y, 'center'); s.fit(s.texts.period, w - 260 * u, 36 * u, FONT.mono); s.write(s.texts.period, w / 2, y + 160 * u, 'center');
     });
+    drawStats(s, { family: FONT.sans, weight: 400, ink: '#fff', accent: '#ffd84d', soft: '#9cc4ff', back: (x, y, bw, bh) => { veil(s, '#123c82', 0.72 * s.stats); c.strokeStyle = '#dbe9ff'; c.lineWidth = 2.4 * u; c.strokeRect(x, y, bw, bh); } });
     const cap = s.caption();
     layer(s, s.travel, () => {
       if (!cap) return; const bh = 230 * u; const y = h - m - bh; c.fillStyle = 'rgba(18,60,130,.93)'; c.fillRect(m, y, w - m * 2, bh); const bw = w - m * 2; const left = bw * 0.66;
@@ -389,6 +436,7 @@ const gold: Theme = {
     const leaf = (text: string, x: number, y: number, size: number, max: number, spacing = 0.12): void => { s.fit(text, max, size * u, FONT.serif, 600, spacing); const half = c.measureText(text).width / 2; c.fillStyle = goldLeaf(s, x - half, x + half); s.write(text, x, y, 'center'); };
     const shade = c.createLinearGradient(0, h * 0.62, 0, h * 0.9); shade.addColorStop(0, 'rgba(10,9,8,0)'); shade.addColorStop(1, 'rgba(10,9,8,.92)'); c.fillStyle = shade; c.fillRect(0, h * 0.62, w, h * 0.38);
     layer(s, s.intro, () => { veil(s, '#0b0a09', 0.72 * s.intro); const grow = ease(s.time / 1.2); rule(h * 0.46 - 130 * u, 330 * u * grow); leaf(s.texts.title, w / 2, h * 0.46, 126, w - 200 * u); leaf(s.texts.period, w / 2, h * 0.46 + 112 * u, 36, w - 240 * u, 0.2); rule(h * 0.46 + 190 * u, 330 * u * grow); });
+    drawStats(s, { family: FONT.serif, weight: 600, ink: '#f7efdd', accent: '#f6dfa4', soft: '#c99a4b', back: (_x, y, _w, bh) => { veil(s, '#0b0a09', 0.8 * s.stats); rule(y, 330 * u); rule(y + bh, 330 * u); } });
     const cap = s.caption();
     layer(s, s.travel, () => { leaf(s.date, w / 2, 104 * u, 34, 600 * u, 0.25); if (!cap) return; const y = captionY(s); layer(s, inOut(cap.age / 0.6 + 0.08), () => { leaf(cap.text, w / 2, y - 6 * u, cap.moving ? 84 : 124, w - 200 * u, 0.2); rule(y + 84 * u, 230 * u * ease(cap.age / 0.8 + 0.1)); leaf(countryName(cap.country), w / 2, y + 134 * u, 34, w * 0.6, 0.4); }); });
     layer(s, s.finale, () => {
@@ -413,6 +461,7 @@ const metro: Theme = {
   overlay: (s) => {
     const { c, u, w, h } = s; const sign = (y: number, sh: number, color: string): void => { c.save(); c.shadowColor = 'rgba(0,0,0,.28)'; c.shadowBlur = 34 * u; c.shadowOffsetY = 10 * u; c.fillStyle = '#fff'; box(s, 60 * u, y, w - 120 * u, sh, 18 * u); c.fill(); c.restore(); c.save(); box(s, 60 * u, y, w - 120 * u, sh, 18 * u); c.clip(); c.fillStyle = color; c.fillRect(60 * u, y + sh - 34 * u, w, 34 * u); c.restore(); };
     layer(s, s.intro, () => { const y = h * 0.46 - 190 * u; veil(s, '#f3f4f2', 0.45 * s.intro); sign(y, 380 * u, LINES[0]); c.fillStyle = '#222'; s.fit(s.texts.title, w - 260 * u, 126 * u, FONT.sans, 800); s.write(s.texts.title, w / 2, y + 140 * u, 'center'); c.fillStyle = '#666'; s.fit(s.texts.period, w - 260 * u, 42 * u, FONT.sans, 500); s.write(s.texts.period, w / 2, y + 256 * u, 'center'); });
+    drawStats(s, { family: FONT.sans, weight: 800, ink: '#222', accent: LINES[0], soft: '#666', back: (_x, y, _w, bh) => { veil(s, '#f3f4f2', 0.45 * s.stats); sign(y, bh + 34 * u, LINES[0]); } });
     const cap = s.caption();
     layer(s, s.travel, () => {
       c.fillStyle = '#222'; box(s, 60 * u, 60 * u, 330 * u, 76 * u, 38 * u); c.fill(); c.fillStyle = '#ffcf3f'; s.font(38 * u, FONT.mono, 700); c.letterSpacing = '0px'; s.write(s.date, 225 * u, 100 * u, 'center');
@@ -451,6 +500,7 @@ const departures: Theme = {
     };
     const fitFlaps = (text: string, max: number, size: number): number => Math.min(size, max / ([...text].length * 1.16)); const board = (y: number, bh: number): void => { c.fillStyle = 'rgba(16,18,20,.94)'; c.fillRect(0, y, w, bh); c.fillStyle = '#ffcb2e'; c.fillRect(0, y, w, 7 * u); };
     layer(s, s.intro, () => { const y = h * 0.46; board(y - 210 * u, 430 * u); const size = fitFlaps(s.texts.title, w - 140 * u, 118 * u); const tw = [...s.texts.title].length * size * 1.16; flaps(s.texts.title, (w - tw) / 2, y - 25 * u, size, s.time - 0.15, '#f4f4f0'); c.fillStyle = '#ffcb2e'; s.fit(s.texts.period, w - 200 * u, 42 * u, FONT.sans, 600, 0.06); s.write(s.texts.period, w / 2, y + 128 * u, 'center'); });
+    drawStats(s, { family: FONT.sans, weight: 700, ink: '#f4f4f0', accent: '#ffcb2e', soft: '#ffcb2e', back: (_x, y, _w, bh) => board(y - 20 * u, bh + 40 * u), name: (text, x, y, max, age) => { flaps(text, x, y, fitFlaps(text, max, 60 * u), age, '#f4f4f0'); } });
     const cap = s.caption();
     layer(s, s.travel, () => {
       c.fillStyle = 'rgba(16,18,20,.94)'; c.fillRect(0, 0, w, 122 * u); c.fillStyle = '#ffcb2e'; s.font(44 * u, FONT.sans, 700); c.letterSpacing = '0px'; s.write('✈ 目的地', 60 * u, 64 * u); c.fillStyle = '#f4f4f0'; s.font(40 * u, FONT.mono, 600); s.write(s.date, w - 60 * u, 64 * u, 'right');

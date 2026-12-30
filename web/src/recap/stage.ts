@@ -1,4 +1,4 @@
-import { distanceAt, INTRO_SECONDS, pointAt } from './journey';
+import { distanceAt, INTRO_SECONDS, pointAt, TITLE_SECONDS } from './journey';
 import type { CameraPose, CountryRecap, Journey } from './journey';
 import type { WorldPoint } from '../types';
 
@@ -52,9 +52,11 @@ export class Stage {
     return { x: this.w / 2 + (p.x - this.pose.x) * this.scale, y: this.h / 2 + (p.y - this.pose.y) * this.scale };
   }
 
-  /** 1 while travelling, 0 on the title card and once the places list takes over. */
+  /** 1 while travelling, 0 on the opening cards and once the places list takes over. */
   get travel(): number { return inOut((this.time - INTRO_SECONDS + 0.3) / 0.6) * (1 - inOut((this.time - this.journey.finaleStart) / 0.5)); }
-  get intro(): number { return 1 - inOut((this.time - INTRO_SECONDS + 0.5) / 0.6); }
+  get intro(): number { return 1 - inOut((this.time - (this.journey.summary.top.length ? TITLE_SECONDS : INTRO_SECONDS) + 0.5) / 0.6); }
+  /** The statistics between the title card and the journey. */
+  get stats(): number { return this.journey.summary.top.length ? inOut((this.time - TITLE_SECONDS) / 0.4) * (1 - inOut((this.time - INTRO_SECONDS + 0.5) / 0.6)) : 0; }
   get finale(): number { return inOut((this.time - this.journey.recapAt + 0.5) / 0.7); }
 
   get date(): string {

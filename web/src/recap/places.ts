@@ -15,6 +15,10 @@ export function countryName(code: string): string {
   return COUNTRY_OVERRIDES[code] ?? countryNames.of(code) ?? code;
 }
 
+/** Places known by their own name that belong to a county. */
+const COUNTY_OF: Record<string, string> = { 綠島: '台東', 蘭嶼: '台東', 小琉球: '屏東', 墾丁: '屏東', 龜山島: '宜蘭' };
+export const countyOf = (place: Place): string => (place.country === 'TW' ? COUNTY_OF[place.name] ?? place.name : place.name);
+
 const MAX_CITY_KM = 90;
 const MAX_COUNTRY_KM = 400;
 const TAIWAN_COAST_KM = 6;

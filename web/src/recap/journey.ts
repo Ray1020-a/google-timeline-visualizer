@@ -1,12 +1,14 @@
 import { cumulativeDistances, haversineKm, project, unwrapWorldPoints } from '../geo';
 import type { GeoPoint, WorldPoint } from '../types';
-import { countryName } from './places';
+import { countryName, countyOf } from './places';
 import type { Place } from './places';
 
-/** Title card, travelling, then the places recap. The soundtracks are written to these cues. */
+/** Title card, statistics, travelling, then the places recap. The soundtracks move off as the title gives way. */
 export const VIDEO_LENGTHS = [30, 45, 60, 75, 90] as const;
 export type VideoLength = (typeof VIDEO_LENGTHS)[number];
-export const INTRO_SECONDS = 2.5;
+export const TITLE_SECONDS = 2.5;
+/** The title card and the statistics after it. The marker sets off here. */
+export const INTRO_SECONDS = 6;
 const FINALE_SECONDS = 7;
 const RECAP_SECONDS = 5.4;
 const travelSeconds = (seconds: number): number => seconds - FINALE_SECONDS - INTRO_SECONDS;
@@ -25,7 +27,7 @@ const ROAD_KMH = 160;
 const EASY_LEGS = 18;
 const FASTEST_LEG_SECONDS = 0.45;
 /** What an automatic length aims for: time to arrive, read the name and look around. */
-const GOOD_LEG_SECONDS = 1.4;
+const GOOD_LEG_SECONDS = 1.3;
 const MIN_LEG_SECONDS = 1.05;
 /** Being somewhere: at least this long without leaving a circle this big, walking about included. */
 const STAY_MINUTES = 20;
@@ -40,6 +42,8 @@ const NEW_SPOT_KM = 10;
 
 export interface PlaceVisit extends Place { stayMinutes: number; firstDate: string }
 export interface CountryRecap { code: string; name: string; places: string[] }
+/** Taiwan counts by county, islands included in theirs. Elsewhere a city counts as one. */
+export interface Summary { counties: number; abroad: number; /** Most visited first, three at most. */ top: { name: string; country: string; times: number }[] }
 export interface Caption { from: number; to: number; text: string; country: string; moving: boolean }
 export interface CameraPose { x: number; y: number; /** World width covered by the frame's short edge. */ span: number }
 
@@ -58,6 +62,7 @@ export interface Journey {
   captions: Caption[];
   dates: { time: number; date: string }[];
   countries: CountryRecap[];
+  summary: Summary;
   stops: { x: number; y: number; name: string; time: number }[];
   distanceKm: number;
   dayCount: number;
@@ -279,6 +284,30 @@ function groupCountries(visits: PlaceVisit[]): CountryRecap[] {
   }));
 }
 
+/** How many places the period holds, and how often each was gone to. Staying on, or moving about inside one, is a single visit. */
+function summarise(points: GeoPoint[], stays: Stay[], visits: PlaceVisit[], find: Finder): Summary {
+  const seen = new Map<string, { name: string; country: string; times: number; minutes: number }>();
+  for (const visit of visits) {
+    const name = countyOf(visit);
+    const key = `${visit.country}/${name}`;
+    const entry = seen.get(key);
+    if (entry) entry.minutes += visit.stayMinutes; else seen.set(key, { name, country: visit.country, times: 0, minutes: visit.stayMinutes });
+  }
+  let previous = '';
+  for (const at of [0, ...stays.map((stay) => stay.at), points.length - 1]) {
+    const place = find(points[at].latitude, points[at].longitude);
+    if (!place) continue;
+    const key = `${place.country}/${countyOf(place)}`;
+    if (key !== previous && seen.has(key)) seen.get(key)!.times += 1;
+    previous = key;
+  }
+  const all = [...seen.values()];
+  const counties = all.filter((entry) => entry.country === 'TW').length;
+  const top = all.sort((a, b) => b.times - a.times || b.minutes - a.minutes).slice(0, 3)
+    .map(({ name, country, times }) => ({ name, country, times: Math.max(1, times) }));
+  return { counties, abroad: all.length - counties, top };
+}
+
 /** One move from each stay to the next, plus whatever came before the first and after the last. */
 function splitLegs(points: GeoPoint[], distances: number[], stays: Stay[]): Leg[] {
   const marks = [{ at: 0, minutes: 0 }, ...stays.filter((stay) => stay.at > 0).map(({ at, minutes }) => ({ at, minutes }))];
@@ -318,7 +347,7 @@ function weighLegs(legs: Leg[], points: GeoPoint[]): void {
 
 function chooseLegs(points: GeoPoint[], distances: number[], stays: Stay[], find: Finder, seconds: VideoLength | null): Leg[] {
   // An automatic length may grow to the longest film, but only for destinations, not for commuting.
-  const mostLegs = Math.floor(travelSeconds(seconds ?? 90) / (seconds ? FASTEST_LEG_SECONDS : 0.75));
+  const mostLegs = Math.floor(travelSeconds(seconds ?? 90) / (seconds ? FASTEST_LEG_SECONDS : 0.715));
   const legs = splitLegs(points, distances, stays);
   weighLegs(legs, points);
   const apart = (a: number, b: number): number => haversineKm(points[a], points[b]);
@@ -654,6 +683,7 @@ export function buildJourney(input: GeoPoint[], find: Finder, fixedSeconds?: Vid
     seconds, finaleStart, recapAt: seconds - RECAP_SECONDS,
     ...journey, background, captions, dates, stops,
     countries: groupCountries(visits),
+    summary: summarise(points, stays, visits, find),
     distanceKm: distances.at(-1)!,
     dayCount: new Set(points.map(dateKey)).size,
     bounds: { x: (minX + maxX) / 2, y: (minY + maxY) / 2, width: maxX - minX, height: maxY - minY },

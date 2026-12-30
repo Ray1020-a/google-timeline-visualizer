@@ -16,7 +16,7 @@ from scipy.ndimage import maximum_filter1d, uniform_filter1d
 
 SR, LENGTHS = 48000, (30, 45, 60, 75, 90)
 DUR, N = 30.0, SR * 30
-GO, TAIL = 2.5, 5.4                         # title card, places list
+GO, TAIL = 2.5, 5.4                         # title card gives way to the statistics; places list
 LIST = DUR - TAIL                           # in the written form's own time; see Song
 # The bars worth returning to: they end on a chord that leads back to where they start.
 MIDDLE = dict(morning=(2, 8), nightdrive=(1, 7), postcard=(0, 8), arcade=(1, 8), horizon=(0, 6))
