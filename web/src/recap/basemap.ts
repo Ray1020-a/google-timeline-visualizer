@@ -1,5 +1,5 @@
 import { Map as LibreMap, setWorkerUrl } from 'maplibre-gl';
-import type { LayerSpecification, StyleSpecification } from 'maplibre-gl';
+import type { LayerSpecification, StyleSpecification, VectorTileSource } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import type { CameraPose } from './journey';
 
@@ -42,7 +42,26 @@ function buildStyle(p: MapPalette): StyleSpecification {
 
 export class MapUnavailableError extends Error {}
 
-const pause = (ms: number): Promise<void> => new Promise((done) => { setTimeout(done, ms); });
+/** Browsers slow the timers of a tab in the background to one a second or worse. A worker's keep time. */
+let ticker: Worker | null | undefined;
+let waiting: (() => void)[] = [];
+function pause(ms: number): Promise<void> {
+  if (ticker === undefined) {
+    try {
+      ticker = new Worker(URL.createObjectURL(new Blob(['onmessage=(e)=>setTimeout(()=>postMessage(0),e.data)'], { type: 'text/javascript' })));
+      ticker.onmessage = () => { const ready = waiting; waiting = []; ready.forEach((done) => done()); };
+      ticker.onerror = () => { ticker = null; const ready = waiting; waiting = []; ready.forEach((done) => done()); };
+    } catch { ticker = null; }
+  }
+  return new Promise((done) => { if (ticker) { waiting.push(done); ticker.postMessage(ms); } else setTimeout(done, ms); });
+}
+/** How long one frame waits for its tiles, how long once the server is known to be stuck, and how much of that a film can bear. */
+const TILE_WAIT_MS = 12_000;
+const STUCK_WAIT_MS = 400;
+const STUCK_TOTAL_MS = 30_000;
+const HURRIED_WAIT_MS = 15;
+const SOURCE_WAIT_MS = 15_000;
+const SOURCE_TRIES = 3;
 
 /** One off-screen map, repainted on demand for whichever moment is being drawn. */
 export class Basemap {
@@ -50,6 +69,8 @@ export class Basemap {
   private readonly container = document.createElement('div');
   private readonly shortEdge: number;
   private lastError = '';
+  private stuck = false;
+  private stuckFor = 0;
 
   constructor(palette: MapPalette, width: number, height: number, pose: CameraPose) {
     const ratio = Math.min(width, height) / LAYOUT_SHORT_EDGE;
@@ -83,16 +104,33 @@ export class Basemap {
     return this.map.getCanvas();
   }
 
-  /** Paints once every visible tile has arrived. Used by the export, so no frame has holes. */
+  /**
+   * Paints once every visible tile has arrived. Used by the export. A tile that never comes must not cost
+   * the whole film, so after a while the frame is drawn with the coarser map already loaded there.
+   */
   async paintComplete(pose: CameraPose, signal?: AbortSignal): Promise<HTMLCanvasElement> {
-    const started = performance.now();
+    let started = performance.now();
+    let tries = 1;
     this.lastError = '';
     this.map.jumpTo(this.view(pose));
     for (;;) {
       signal?.throwIfAborted();
       this.map.redraw();
-      if (this.map.isStyleLoaded() && this.map.isSourceLoaded('map') && this.map.areTilesLoaded()) break;
-      if (performance.now() - started > 25_000) throw new MapUnavailableError(this.lastError);
+      const source = this.map.getSource<VectorTileSource>('map');
+      // A source that failed to load also counts as loaded, and would leave the film without a map.
+      if (source?.vectorLayerIds && this.map.isStyleLoaded() && this.map.isSourceLoaded('map') && this.map.areTilesLoaded()) { this.stuck = false; break; }
+      const waited = performance.now() - started;
+      if (source?.vectorLayerIds) {
+        const patience = !this.stuck ? TILE_WAIT_MS : this.stuckFor < STUCK_TOTAL_MS ? STUCK_WAIT_MS : HURRIED_WAIT_MS;
+        if (waited > patience) { this.stuck = true; this.stuckFor += waited; break; }
+      } else if (waited > (this.lastError ? 3_000 : SOURCE_WAIT_MS)) {
+        // Without the source's own description there is no map at all. Ask again before giving up.
+        if (tries >= SOURCE_TRIES) throw new MapUnavailableError(this.lastError);
+        tries += 1;
+        started = performance.now();
+        this.lastError = '';
+        source?.setUrl(TILE_SOURCE);
+      }
       await pause(4);
     }
     this.map.redraw();

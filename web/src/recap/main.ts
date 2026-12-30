@@ -75,8 +75,34 @@ function describe(error: unknown): string {
       default: return '無法讀取這個檔案。請重新匯出後再試一次。';
     }
   }
-  return '發生錯誤，請再試一次。';
+  if (error instanceof SoundtrackError) return '配樂載入失敗。請確認網路連線後再試一次，或把配樂改成「不要配樂」。';
+  const { name = '', message = '' } = (error ?? {}) as { name?: string; message?: string };
+  return `發生錯誤，請再試一次。（${[name, message].filter(Boolean).join('：').slice(0, 160) || '原因不明'}）`;
 }
+class SoundtrackError extends Error {}
+async function fetchSoundtrack(url: string, signal: AbortSignal): Promise<ArrayBuffer> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const response = await fetch(url, { signal });
+      if (response.ok) return await response.arrayBuffer();
+    } catch (error) { if (signal.aborted) throw error; }
+    if (attempt === 3) throw new SoundtrackError();
+    await new Promise((done) => { setTimeout(done, attempt * 800); });
+  }
+}
+/** Phones stop the video encoder while another app is in front, so a second try waits for the page to return. */
+const pageVisible = (signal: AbortSignal): Promise<void> => new Promise((done, fail) => {
+  if (signal.aborted) { fail(signal.reason); return; }
+  if (!document.hidden) { done(); return; }
+  const check = (): void => {
+    if (!signal.aborted && document.hidden) return;
+    document.removeEventListener('visibilitychange', check);
+    signal.removeEventListener('abort', check);
+    if (signal.aborted) fail(signal.reason); else done();
+  };
+  document.addEventListener('visibilitychange', check);
+  signal.addEventListener('abort', check);
+});
 const aborted = (error: unknown): boolean => (error as { name?: string })?.name === 'AbortError';
 const mode = (): PeriodMode => document.querySelector<HTMLInputElement>('input[name=mode]:checked')!.value as PeriodMode;
 const texts = () => ({ title: ui.title.value.trim() || period?.title || '', period: period?.label ?? '' });
@@ -258,25 +284,35 @@ async function makeVideo(): Promise<void> {
   ui.progress.value = 0;
   map?.dispose();
   map = null;
-  const started = performance.now();
+  let began = performance.now();
   try {
     await lock.acquire();
     const [shortEdge, frameRate] = ui.quality.value.split('-').map(Number);
     const track = trackId();
-    let soundtrack: ArrayBuffer | null = null;
-    if (track) {
-      const response = await fetch(asset(`audio/${track}-${journey.seconds}.m4a`), { signal: job.signal });
-      if (!response.ok) throw new Error('soundtrack');
-      soundtrack = await response.arrayBuffer();
-    }
-    const result = await exportRecap({
-      journey, theme: themeById(themeId), texts: texts(), aspect: ui.aspect.value as VideoAspectRatio, shortEdge, frameRate, soundtrack, signal: job.signal,
+    const soundtrack = track ? await fetchSoundtrack(asset(`audio/${track}-${journey.seconds}.m4a`), job.signal) : null;
+    const film = journey;
+    let note = '';
+    const render = (edge: number, rate: number, inMemory: boolean): Promise<Mp4ExportResult> => exportRecap({
+      journey: film, theme: themeById(themeId), texts: texts(), aspect: ui.aspect.value as VideoAspectRatio, shortEdge: edge, frameRate: rate, inMemory, soundtrack, signal: job.signal,
       onProgress: (fraction) => {
         ui.progress.value = fraction;
-        const left = ((performance.now() - started) / fraction) * (1 - fraction) / 1000;
-        say(`製作中 ${Math.floor(fraction * 100)}%${fraction > 0.05 ? `，約剩 ${Math.ceil(left)} 秒` : ''}。請讓這個分頁保持開啟。`);
+        const left = ((performance.now() - began) / fraction) * (1 - fraction) / 1000;
+        say(`${note}製作中 ${Math.floor(fraction * 100)}%${fraction > 0.05 ? `，約剩 ${Math.ceil(left)} 秒` : ''}。請讓這個分頁保持開啟。`);
       },
     });
+    let result: Mp4ExportResult;
+    try {
+      result = await render(shortEdge, frameRate, false);
+    } catch (error) {
+      if (aborted(error) || job.signal.aborted || error instanceof MapUnavailableError) throw error;
+      // Mostly the encoder or the browser's storage giving out. A lighter film kept in memory avoids both.
+      console.warn('recap export failed, trying again at 720p', error);
+      say('製作中斷了，回到這個分頁後會改用 720p 重新製作。');
+      await pageVisible(job.signal);
+      note = '改用 720p 重新';
+      began = performance.now();
+      result = await render(720, 30, true);
+    }
     const name = `${texts().title.replace(/[\\/:*?"<>|]/g, '')}-${themeById(themeId).name}.mp4`;
     const url = URL.createObjectURL(result.file);
     finished = { result, url };
@@ -287,7 +323,7 @@ async function makeVideo(): Promise<void> {
     ui.share.hidden = !navigator.canShare?.({ files: [shared] });
     ui.share.onclick = () => { void navigator.share({ files: [shared] }).catch(() => undefined); };
     ui.result.hidden = false;
-    say(`影片完成，${(result.size / 1024 / 1024).toFixed(1)} MB。`);
+    say(`影片完成，${(result.size / 1024 / 1024).toFixed(1)} MB。${note ? '原本的畫質做不出來，這支是 720p。' : ''}`);
     ui.result.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   } catch (error) {
     if (aborted(error)) say('已取消。'); else { console.error(error); say(describe(error), true); }

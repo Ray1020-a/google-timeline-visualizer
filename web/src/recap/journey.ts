@@ -3,12 +3,10 @@ import type { GeoPoint, WorldPoint } from '../types';
 import { countryName, countyOf } from './places';
 import type { Place } from './places';
 
-/** Title card, statistics, travelling, then the places recap. The soundtracks move off as the title gives way. */
+/** Opening card, travelling, then the places recap. The soundtracks are written to these cues. */
 export const VIDEO_LENGTHS = [30, 45, 60, 75, 90] as const;
 export type VideoLength = (typeof VIDEO_LENGTHS)[number];
-export const TITLE_SECONDS = 2.5;
-/** The title card and the statistics after it. The marker sets off here. */
-export const INTRO_SECONDS = 6;
+export const INTRO_SECONDS = 2.5;
 const FINALE_SECONDS = 7;
 const RECAP_SECONDS = 5.4;
 const travelSeconds = (seconds: number): number => seconds - FINALE_SECONDS - INTRO_SECONDS;
@@ -27,7 +25,9 @@ const ROAD_KMH = 160;
 const EASY_LEGS = 18;
 const FASTEST_LEG_SECONDS = 0.45;
 /** What an automatic length aims for: time to arrive, read the name and look around. */
-const GOOD_LEG_SECONDS = 1.3;
+const GOOD_LEG_SECONDS = 1.1;
+/** The marker covers ground this much sooner than its share of the film, and rests for what is left. */
+const BRISK = 0.72;
 const MIN_LEG_SECONDS = 1.05;
 /** Being somewhere: at least this long without leaving a circle this big, walking about included. */
 const STAY_MINUTES = 20;
@@ -347,7 +347,7 @@ function weighLegs(legs: Leg[], points: GeoPoint[]): void {
 
 function chooseLegs(points: GeoPoint[], distances: number[], stays: Stay[], find: Finder, seconds: VideoLength | null): Leg[] {
   // An automatic length may grow to the longest film, but only for destinations, not for commuting.
-  const mostLegs = Math.floor(travelSeconds(seconds ?? 90) / (seconds ? FASTEST_LEG_SECONDS : 0.715));
+  const mostLegs = Math.floor(travelSeconds(seconds ?? 90) / (seconds ? FASTEST_LEG_SECONDS : 0.75));
   const legs = splitLegs(points, distances, stays);
   weighLegs(legs, points);
   const apart = (a: number, b: number): number => haversineKm(points[a], points[b]);
@@ -612,8 +612,7 @@ export function buildJourney(input: GeoPoint[], find: Finder, fixedSeconds?: Vid
     const costTotal = costs.reduce((a, b) => a + b, 0) || 1;
     const start = clock;
     // Arrive, breathe, move on. The pause is also when the place name can be read.
-    const pause = Math.min(0.9, Math.max(0.45, seconds * 0.36), seconds * 0.5);
-    const moving = seconds - pause;
+    const moving = (seconds - Math.min(0.9, Math.max(0.45, seconds * 0.36), seconds * 0.5)) * BRISK;
     if (path.length === 0) push(line[0]);
     if (knots.length === 0) knots.push({ time: clock, at: 0, stop: true });
     pieces.forEach((_, p) => {

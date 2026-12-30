@@ -1,5 +1,5 @@
 import { ALL_FORMATS, BufferSource, CanvasSource, EncodedAudioPacketSource, EncodedPacketSink, Input, Mp4OutputFormat, Output, Quality, StreamTarget } from 'mediabunny';
-import { createMp4OutputSink } from '../mp4-sink';
+import { createMp4OutputSink, MemoryMp4Sink } from '../mp4-sink';
 import type { Mp4ExportResult } from '../mp4-sink';
 import { buildVideoFormat, estimatedOutputBytes, fitFormatToOutputLimit, MAX_OPFS_OUTPUT_BYTES, probeVideoFormat } from '../video-format';
 import type { VideoAspectRatio } from '../video-format';
@@ -21,6 +21,8 @@ export interface RecapExport {
   frameRate: number;
   /** AAC in an MP4 container. Its packets are copied as they are, so no browser audio encoder is needed. */
   soundtrack: ArrayBuffer | null;
+  /** Keeps the file in memory, for browsers whose private storage fails. */
+  inMemory?: boolean;
   onProgress: (fraction: number) => void;
   signal: AbortSignal;
 }
@@ -32,6 +34,7 @@ export async function exportRecap(options: RecapExport): Promise<Mp4ExportResult
   if (!codec) throw new UnsupportedVideoError();
   const sink = await createMp4OutputSink({
     maxBytes: MAX_OPFS_OUTPUT_BYTES, estimatedBytes: estimatedOutputBytes(format, journey.seconds), signal,
+    ...(options.inMemory ? { sinkFactory: () => new MemoryMp4Sink(MAX_OPFS_OUTPUT_BYTES) } : {}),
   });
   const canvas = document.createElement('canvas');
   canvas.width = format.width;

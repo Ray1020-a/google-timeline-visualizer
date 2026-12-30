@@ -1,4 +1,3 @@
-import { TITLE_SECONDS } from './journey';
 import { countryName } from './places';
 import { FONT, Stage, clamp, ease, inOut, noise } from './stage';
 import type { MapPalette } from './basemap';
@@ -72,32 +71,32 @@ interface StatsStyle {
   /** Appears at once instead of fading, for the pixel style. */
   hard?: boolean;
 }
-/** How many places, and the three gone to most often. */
+/** The opening card: title, how many places, and the three gone to most often. */
 function drawStats(s: Stage, style: StatsStyle): void {
-  const { u } = s; const { counties, abroad, top } = s.journey.summary;
-  const age = s.time - TITLE_SECONDS;
-  const write = style.write ?? ((text, x, y, size, align, max, color) => { s.fit(text, max, size, style.family, style.weight); s.c.fillStyle = color; s.write(text, x, y, align); });
+  const { c, u } = s; const { counties, abroad, top } = s.journey.summary;
+  const write = style.write ?? ((text, x, y, size, align, max, color) => { s.fit(text, max, size, style.family, style.weight); c.fillStyle = color; s.write(text, x, y, align); });
   layer(s, style.hard ? Number(s.stats > 0.5) : s.stats, () => {
     const both = counties > 0 && abroad > 0;
-    const middle = both ? 385 : 335;
-    const w = 860 * u; const h = (middle + 250 + (top.length - 1) * 105) * u; const x = (s.w - w) / 2; const y = s.h * 0.48 - h / 2;
+    const middle = both ? 500 : 440;
+    const w = 860 * u; const h = (middle + 210 + (top.length - 1) * 96) * u; const x = (s.w - w) / 2; const y = s.h * 0.48 - h / 2;
     style.back(x, y, w, h);
-    const appear = (delay: number): number => (style.hard ? Number(age > delay) : ease((age - delay) / 0.4));
-    write('這段時間去了', s.w / 2, y + 80 * u, 50 * u, 'center', w * 0.8, style.soft);
-    const number = String(Math.round((counties || abroad) * ease(age / 0.7))); const unit = counties ? '個縣市' : '個國外城市';
-    s.c.letterSpacing = '0px'; s.font(210 * u, style.family, style.weight); const nw = s.c.measureText(String(counties || abroad)).width; s.font(76 * u, style.family, style.weight); const left = s.w / 2 - (nw + 26 * u + s.c.measureText(unit).width) / 2;
-    write(number, left + nw, y + 215 * u, 210 * u, 'right', w, style.accent);
-    write(unit, left + nw + 26 * u, y + 250 * u, 76 * u, 'left', w, style.ink);
-    if (both) layer(s, s.c.globalAlpha * appear(0.3), () => write(`和 ${abroad} 個國外城市`, s.w / 2, y + 352 * u, 50 * u, 'center', w * 0.8, style.ink));
+    write(s.texts.title, s.w / 2, y + 98 * u, 84 * u, 'center', w * 0.84, style.ink);
+    write(s.texts.period, s.w / 2, y + 172 * u, 36 * u, 'center', w * 0.8, style.soft);
+    // One line made of up to three pieces, centred as a whole.
+    const lead = counties ? '去了' : ''; const number = String(counties || abroad); const unit = counties ? '個縣市' : '個國外城市';
+    const measure = (text: string, size: number): number => { c.letterSpacing = '0px'; s.font(size * u, style.family, style.weight); return c.measureText(text).width; };
+    const gap = 26 * u; const lw = lead ? measure(lead, 70) + gap : 0; const nw = measure(number, 190); const left = s.w / 2 - (lw + nw + gap + measure(unit, 70)) / 2;
+    if (lead) write(lead, left, y + 348 * u, 70 * u, 'left', w, style.ink);
+    write(number, left + lw + nw, y + 315 * u, 190 * u, 'right', w, style.accent);
+    write(unit, left + lw + nw + gap, y + 348 * u, 70 * u, 'left', w, style.ink);
+    if (both) write(`和 ${abroad} 個國外城市`, s.w / 2, y + 445 * u, 46 * u, 'center', w * 0.8, style.ink);
     const heading = top.every((place) => place.country === 'TW') ? '最常去的縣市' : counties ? '最常去的地方' : '最常去的城市';
-    layer(s, s.c.globalAlpha * appear(0.45), () => write(heading, s.w / 2, y + (middle + 65) * u, 50 * u, 'center', w * 0.8, style.soft));
+    write(heading, s.w / 2, y + (middle + 40) * u, 44 * u, 'center', w * 0.8, style.soft);
+    const nameWidth = Math.min(480 * u, Math.max(...top.map((place) => measure(place.name, 76)))); const start = s.w / 2 - (nameWidth + 90 * u) / 2;
     top.forEach((place, i) => {
-      const at = 0.6 + i * 0.2; const row = y + (middle + 165 + i * 105) * u;
-      layer(s, s.c.globalAlpha * appear(at), () => {
-        write(String(i + 1), x + 105 * u, row, 60 * u, 'center', 90 * u, style.accent);
-        if (style.name) style.name(place.name, x + 175 * u, row, 400 * u, age - at); else write(place.name, x + 175 * u, row, 78 * u, 'left', 400 * u, style.ink);
-        write(`${place.times.toLocaleString('en-US')} 次`, x + w - 80 * u, row, 60 * u, 'right', 220 * u, style.ink);
-      });
+      const row = y + (middle + 132 + i * 96) * u;
+      write(String(i + 1), start + 20 * u, row, 56 * u, 'center', 90 * u, style.accent);
+      if (style.name) style.name(place.name, start + 90 * u, row, nameWidth, s.time - i * 0.12); else write(place.name, start + 90 * u, row, 76 * u, 'left', nameWidth, style.ink);
     });
   });
 }
