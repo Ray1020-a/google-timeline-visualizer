@@ -26,6 +26,87 @@ function commuter(): GeoPoint[] {
 }
 const commute = buildJourney(commuter(), find);
 
+type Stop = readonly [name: string, latitude: number, longitude: number, hours: number];
+const ROAD: Stop[] = [['基隆', 25.1283, 121.7419, 3], ['新竹', 24.8039, 120.9647, 1], ['台中', 24.1477, 120.6736, 3], ['嘉義', 23.4801, 120.4491, 0.5], ['台南', 22.9908, 120.2133, 4], ['高雄', 22.6273, 120.3014, 5]];
+/** Drives through the stops with a fix every few minutes, strolling about at each instead of standing still. */
+function drive(points: GeoPoint[], start: number, stops: Stop[]): void {
+  let clock = start;
+  const add = (latitude: number, longitude: number) => points.push({ instant: new Date(clock), latitude, longitude });
+  stops.forEach(([, latitude, longitude, hours], i) => {
+    if (i > 0) {
+      const [, a, b] = stops[i - 1];
+      for (let s = 1; s < 12; s += 1) { clock += 6 * 60_000; add(a + ((latitude - a) * s) / 12, b + ((longitude - b) * s) / 12); }
+      clock += 6 * 60_000;
+    }
+    for (let m = 0; m <= hours * 60; m += 10) { add(latitude + 0.006 * Math.sin(m), longitude + 0.006 * Math.cos(m)); clock += 10 * 60_000; }
+  });
+}
+const named = (journey: typeof year) => journey.captions.filter((caption) => !caption.moving).map((caption) => caption.text);
+/** The places where the marker really comes to rest, in order. */
+const rests = (journey: typeof year) => journey.knots.flatMap((knot, i) => {
+  if (i === 0 || knot.at !== journey.knots[i - 1].at || knot.time - journey.knots[i - 1].time < 0.2) return [];
+  const p = pointAt(journey, knot.at);
+  const latitude = (Math.atan(Math.sinh(Math.PI * (1 - 2 * p.y))) * 180) / Math.PI;
+  return [index.find(latitude, (((p.x * 360) % 360) + 360) % 360 - 180)?.name ?? '?'];
+});
+
+describe('stops along a trip', () => {
+  const order = ROAD.map(([name]) => name);
+  it('stops at every place of a one-day road trip', () => {
+    const points: GeoPoint[] = [];
+    drive(points, Date.UTC(2026, 6, 1), ROAD);
+    const journey = buildJourney(points, find);
+    expect(rests(journey)).toEqual(order.slice(1));
+    expect(named(journey)).toEqual(expect.arrayContaining(order));
+  });
+  it('still does when the trip hides in a year of commuting', () => {
+    const points = commuter().filter((p) => p.instant < new Date(Date.UTC(2026, 5, 30)));
+    drive(points, Date.UTC(2026, 6, 1), ROAD);
+    points.push(...commuter().filter((p) => p.instant > new Date(Date.UTC(2026, 6, 4))));
+    expect(rests(buildJourney(points, find)).join(' ')).toContain(order.join(' '));
+  });
+  it('does not skip the middle when those places were already visited', () => {
+    const points: GeoPoint[] = [];
+    // Each middle stop has been seen on an earlier outing, so none of them is new on the way south.
+    ROAD.slice(1, 5).forEach((stop, i) => drive(points, Date.UTC(2026, 0, 5 + i * 7), [ROAD[0], stop, ROAD[0]]));
+    points.push(...commuter().filter((p) => p.instant > new Date(Date.UTC(2026, 1, 10)) && p.instant < new Date(Date.UTC(2026, 5, 1))));
+    drive(points, Date.UTC(2026, 6, 1), ROAD);
+    expect(rests(buildJourney(points, find)).join(' ')).toContain(order.join(' '));
+  });
+  it('stops in every city abroad that left only a single fix', () => {
+    const cities: [string, number, number][] = [['曼谷', 13.7563, 100.5018], ['新加坡', 1.3521, 103.8198], ['巴黎', 48.8566, 2.3522], ['阿姆斯特丹', 52.3676, 4.9041], ['漢堡', 53.5511, 9.9937], ['布拉格', 50.0755, 14.4378], ['維也納', 48.2082, 16.3738]];
+    const points = commuter();
+    const kept = points.filter((p) => p.instant < new Date(Date.UTC(2026, 8, 1)) || p.instant > new Date(Date.UTC(2026, 8, 12)));
+    cities.forEach(([, latitude, longitude], i) => kept.push({ instant: new Date(Date.UTC(2026, 8, 2 + i, 6)), latitude, longitude }));
+    kept.sort((a, b) => a.instant.getTime() - b.instant.getTime());
+    const journey = buildJourney(kept, find);
+    const names = cities.map(([name]) => name);
+    expect(rests(journey).join(' ')).toContain(names.join(' '));
+    expect(named(journey)).toEqual(expect.arrayContaining(names));
+    expect(journey.countries.flatMap((country) => country.places)).toEqual(expect.arrayContaining(names));
+  });
+  it.each([20, 40, 46, 60])('keeps naming places when a period holds %i cities abroad', (count) => {
+    const cities = (read('places.json').cities as [string, number, number, number, string][]).filter((city) => city[4] !== 'TW').sort((x, y) => y[3] - x[3]);
+    const points = Array.from({ length: count }, (_, i) => ({ instant: new Date(Date.UTC(2026, 0, 1 + i * 5)), latitude: cities[i * 3][1], longitude: cities[i * 3][2] }));
+    const journey = buildJourney(points, find);
+    const listed = journey.countries.flatMap((country) => country.places);
+    const shown = new Set(named(journey));
+    // Thirty seconds hold about 45 stops. Past that the least important are passed, never all of them.
+    expect(listed.filter((name) => shown.has(name)).length).toBeGreaterThanOrEqual(Math.min(listed.length, 40));
+  });
+  it('does not call a city crossed at speed a stop', () => {
+    const points: GeoPoint[] = [];
+    drive(points, Date.UTC(2026, 6, 1), [ROAD[0], ROAD[5]]);
+    expect(rests(buildJourney(points, find))).toEqual(['高雄']);
+  });
+  it('stops at everything the closing list names', () => {
+    for (const journey of [year, month, commute]) {
+      const shown = new Set(named(journey));
+      expect(journey.countries.flatMap((country) => country.places).filter((name) => !shown.has(name))).toEqual([]);
+    }
+  });
+});
+
 describe('buildJourney', () => {
   it('lists every country and place of the demo year, transit excluded', () => {
     const places = Object.fromEntries(year.countries.map((country) => [country.name, country.places]));
@@ -63,7 +144,11 @@ describe('buildJourney', () => {
 });
 
 describe('motion', () => {
-  const cases = [year, month, commute].flatMap((journey) => [9 / 16, 1, 16 / 9].map((aspect) => ({ journey, aspect })));
+  const road: GeoPoint[] = [];
+  drive(road, Date.UTC(2026, 6, 1), ROAD);
+  const tour = [[25.033, 121.5654], [13.7563, 100.5018], [48.8566, 2.3522], [53.5511, 9.9937], [40.7128, -74.006], [35.6762, 139.6503], [25.033, 121.5654]]
+    .map(([latitude, longitude], i) => ({ instant: new Date(Date.UTC(2026, 8, 1 + i * 2)), latitude, longitude }));
+  const cases = [year, month, commute, buildJourney(road, find), buildJourney(tour, find)].flatMap((journey) => [9 / 16, 1, 16 / 9].map((aspect) => ({ journey, aspect })));
   it('only ever moves forward, and finishes the route before the recap', () => {
     for (const journey of [year, month, commute]) {
       let previous = -1;
@@ -119,3 +204,5 @@ describe('resolvePeriod', () => {
     expect(resolvePeriod('range', '2026-05-06', '2026-05-01')).toBeNull();
   });
 });
+
+

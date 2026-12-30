@@ -16,6 +16,7 @@ export function countryName(code: string): string {
 }
 
 const MAX_CITY_KM = 90;
+const MAX_COUNTRY_KM = 400;
 const TAIWAN_COAST_KM = 6;
 const TURTLE_ISLAND = { latitude: 24.842, longitude: 121.951 };
 
@@ -123,7 +124,7 @@ export class PlaceIndex {
         }
       }
     }
-    if (near.length === 0) return null;
+    if (near.length === 0) return this.findCountry(latitude, longitude);
     // Plain distance settles the country, except along the Shenzhen River. Within it, a big city
     // reaches further than its suburbs: Altona is Hamburg, but Yokohama is not Tokyo.
     const country = hongKongSide(latitude, longitude) ?? near.reduce((a, b) => (b.km < a.km ? b : a)).city[4];
@@ -135,5 +136,23 @@ export class PlaceIndex {
       if (score < bestScore) { bestScore = score; best = city; }
     }
     return best ? { name: best[0], country } : null;
+  }
+
+  /** Far from any listed city, the country is still worth naming. */
+  private findCountry(latitude: number, longitude: number): Place | null {
+    const scaleX = Math.cos((latitude * Math.PI) / 180);
+    const reachX = Math.min(20, Math.ceil(4 / Math.max(0.17, scaleX)));
+    let country = '';
+    let nearest = MAX_COUNTRY_KM;
+    for (let y = -4; y <= 4; y += 1) {
+      for (let x = -reachX; x <= reachX; x += 1) {
+        for (const city of this.grid.get(PlaceIndex.cell(Math.floor(latitude) + y, Math.floor(longitude) + x)) ?? []) {
+          const deltaX = ((city[2] - longitude + 540) % 360) - 180;
+          const km = Math.hypot(deltaX * scaleX, city[1] - latitude) * 111.2;
+          if (km < nearest) { nearest = km; country = city[4]; }
+        }
+      }
+    }
+    return country ? { name: countryName(country), country } : null;
   }
 }
