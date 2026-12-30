@@ -213,3 +213,9 @@ SOFTWARE.
 CARTO logo
 Official asset from https://carto.com/brand/
 CARTO is a trademark of CARTO. Used for map provider attribution.
+
+
+Recap page place names and map
+GeoNames cities15000 (https://www.geonames.org/), CC BY 4.0, modified.
+Wikidata labels, CC0. taiwan-atlas, MIT.
+Map: OpenFreeMap, OpenMapTiles, (c) OpenStreetMap contributors (ODbL).

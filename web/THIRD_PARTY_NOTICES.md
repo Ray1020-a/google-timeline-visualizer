@@ -16,3 +16,16 @@ are included in `public/third-party-notices.txt`.
 - Source code: https://github.com/maplibre/maplibre-gl-js/tree/v6.23.1
 - CARTO Positron basemap and linked CARTO logo: https://carto.com/brand/
 - Map data: https://www.openstreetmap.org/copyright
+
+## Recap page (`/recap/`)
+
+- Basemap: OpenFreeMap (https://openfreemap.org/), OpenMapTiles schema
+  (https://openmaptiles.org/), data (c) OpenStreetMap contributors (ODbL).
+  The credit is burned into every frame.
+- `public/recap/places.json` is derived from GeoNames cities15000
+  (https://www.geonames.org/, CC BY 4.0; filtered, merged and renamed), Wikidata
+  labels (CC0), and taiwan-atlas township boundaries (MIT). Conversion to
+  Traditional Chinese at build time uses opencc-js (MIT and Apache-2.0).
+- `public/recap/audio/*.m4a`: original soundtracks. Sources are listed in
+  `scripts/recap/score/README.md`. They are for use as finished music in recap
+  videos and are not offered as loops, samples or a music library.

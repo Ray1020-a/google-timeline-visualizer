@@ -1,0 +1,543 @@
+import { cumulativeDistances, haversineKm, project, unwrapWorldPoints } from '../geo';
+import type { GeoPoint, WorldPoint } from '../types';
+import { countryName } from './places';
+import type { Place } from './places';
+
+export const VIDEO_SECONDS = 30;
+/** Title card, travelling, then the places recap. The soundtracks are written to these cues. */
+export const INTRO_SECONDS = 2.5;
+export const FINALE_START = 23;
+export const TRAVEL_SECONDS = FINALE_START - INTRO_SECONDS;
+
+const HOUR = 3_600_000;
+const FEWEST_LEGS = 12;
+const MOST_LEGS = 18;
+const MIN_LEG_SECONDS = 1.05;
+const STILL_KM = 0.6;
+const VISIT_MINUTES = 40;
+
+export interface PlaceVisit extends Place { stayMinutes: number; firstDate: string }
+export interface CountryRecap { code: string; name: string; places: string[] }
+export interface Caption { from: number; to: number; text: string; country: string; moving: boolean }
+export interface CameraPose { x: number; y: number; /** World width covered by the frame's short edge. */ span: number }
+
+export interface Journey {
+  /** The travelled line in unwrapped world coordinates, with matching cumulative length. */
+  path: WorldPoint[];
+  length: number[];
+  /** Every recorded move, including those too small to animate. */
+  background: { points: WorldPoint[]; time: number }[];
+  knots: { time: number; at: number; stop: boolean }[];
+  slopes: number[];
+  captions: Caption[];
+  dates: { time: number; date: string }[];
+  countries: CountryRecap[];
+  stops: { x: number; y: number; name: string; time: number }[];
+  distanceKm: number;
+  dayCount: number;
+  bounds: { x: number; y: number; width: number; height: number };
+}
+
+interface Leg { from: number; to: number; km: number; weight: number; stayAfter: number }
+type Finder = (latitude: number, longitude: number) => Place | null;
+
+const dateKey = (point: GeoPoint): string => {
+  if (point.recordedDate) return point.recordedDate;
+  const d = point.instant;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+/** Places where the traveller stayed, or where the period began or ended, in the order first reached. */
+export function visitedPlaces(points: GeoPoint[], find: Finder): PlaceVisit[] {
+  const visits = new Map<string, PlaceVisit>();
+  const credit = (place: Place, minutes: number, point: GeoPoint): void => {
+    const key = `${place.country}/${place.name}`;
+    const visit = visits.get(key);
+    if (visit) visit.stayMinutes += minutes;
+    else visits.set(key, { ...place, stayMinutes: minutes, firstDate: dateKey(point) });
+  };
+  // A period often closes on the way in the door, before any time at home has been recorded.
+  const ends = new Set<string>();
+  const creditEnd = (point: GeoPoint): void => {
+    const place = find(point.latitude, point.longitude);
+    if (place) { credit(place, 0, point); ends.add(`${place.country}/${place.name}`); }
+  };
+  creditEnd(points[0]);
+  for (let i = 1; i < points.length; i += 1) {
+    const a = points[i - 1];
+    const b = points[i];
+    const minutes = (b.instant.getTime() - a.instant.getTime()) / 60_000;
+    if (minutes <= 0) continue;
+    const from = find(a.latitude, a.longitude);
+    const to = find(b.latitude, b.longitude);
+    if (!from || !to || from.name !== to.name || from.country !== to.country) continue;
+    // Slow movement counts as being there. Riding a train through does not.
+    if (haversineKm(a, b) / (minutes / 60) < 12) credit(from, Math.min(minutes, 24 * 60), a);
+  }
+  creditEnd(points.at(-1)!);
+  const all = [...visits.values()];
+  const stayed = all.filter((visit) => visit.stayMinutes >= VISIT_MINUTES || ends.has(`${visit.country}/${visit.name}`));
+  if (stayed.length > 0) return stayed;
+  if (all.length > 0) return all;
+  const fallback = points.map((p) => find(p.latitude, p.longitude)).find((place) => place !== null);
+  return fallback ? [{ ...fallback, stayMinutes: 0, firstDate: dateKey(points[0]) }] : [];
+}
+
+function groupCountries(visits: PlaceVisit[]): CountryRecap[] {
+  const groups = new Map<string, PlaceVisit[]>();
+  for (const visit of visits) groups.set(visit.country, [...(groups.get(visit.country) ?? []), visit]);
+  return [...groups].map(([code, list]) => ({
+    code,
+    name: countryName(code),
+    places: list.sort((a, b) => b.stayMinutes - a.stayMinutes).map((visit) => visit.name),
+  }));
+}
+
+/** Splits the record wherever the phone rested for at least `restMs`. */
+function splitLegs(points: GeoPoint[], distances: number[], restMs: number): Leg[] {
+  const legs: Leg[] = [];
+  let from = 0;
+  let i = 1;
+  while (i < points.length) {
+    let end = i - 1;
+    while (end + 1 < points.length && haversineKm(points[i - 1], points[end + 1]) < STILL_KM) end += 1;
+    const stay = points[end].instant.getTime() - points[i - 1].instant.getTime();
+    if (stay >= restMs) {
+      if (i - 1 > from) legs.push({ from, to: i - 1, km: distances[i - 1] - distances[from], weight: 0, stayAfter: stay });
+      else if (legs.length > 0) legs.at(-1)!.stayAfter += stay;
+      from = end;
+      i = end + 1;
+    }
+    i += 1;
+  }
+  if (from < points.length - 1) {
+    legs.push({ from, to: points.length - 1, km: distances.at(-1)! - distances[from], weight: 0, stayAfter: 0 });
+  }
+  return legs.filter((leg) => leg.km > 0.05);
+}
+
+/** New ground earns screen time. The hundredth identical commute earns almost none. */
+function weighLegs(legs: Leg[], points: GeoPoint[]): void {
+  const seen = new Set<string>();
+  for (const leg of legs) {
+    const reach = haversineKm(points[leg.from], points[leg.to]);
+    const cellKm = Math.max(1.5, reach / 25);
+    let fresh = 0;
+    let total = 0;
+    for (let i = leg.from + 1; i <= leg.to; i += 1) {
+      const km = haversineKm(points[i - 1], points[i]);
+      if (km === 0) continue;
+      const steps = Math.min(40, Math.max(1, Math.ceil(km / cellKm)));
+      for (let s = 1; s <= steps; s += 1) {
+        const f = s / steps;
+        const latitude = points[i - 1].latitude + (points[i].latitude - points[i - 1].latitude) * f;
+        const longitude = points[i - 1].longitude + (points[i].longitude - points[i - 1].longitude) * f;
+        const key = `${Math.round((latitude * 111) / 2)},${Math.round((longitude * 100) / 2)}`;
+        total += 1;
+        if (!seen.has(key)) { seen.add(key); fresh += 1; }
+      }
+    }
+    leg.weight = Math.log2(1 + leg.km) * (0.06 + 0.94 * (total ? fresh / total : 0));
+  }
+}
+
+function chooseLegs(points: GeoPoint[], distances: number[], find: Finder): Leg[] {
+  // Longer rests merge short hops into one flowing move before anything is dropped.
+  let legs: Leg[] = [];
+  for (const hours of [0.5, 1, 2, 4, 7]) {
+    legs = splitLegs(points, distances, hours * HOUR);
+    if (legs.length <= 40) break;
+  }
+  weighLegs(legs, points);
+  // The first arrival somewhere new is what people want to see again.
+  const arrivals = new Set<string>();
+  let discoveries = 0;
+  for (const leg of legs) {
+    const place = find(points[leg.to].latitude, points[leg.to].longitude);
+    if (!place || arrivals.has(place.country + place.name)) continue;
+    arrivals.add(place.country + place.name);
+    leg.weight += 4;
+    discoveries += 1;
+  }
+  const most = Math.max(FEWEST_LEGS, Math.min(MOST_LEGS, discoveries + 2));
+  if (legs.length <= most) return legs;
+  const kept = new Set([...legs].sort((a, b) => b.weight - a.weight).slice(0, most));
+  // Never cut straight from one city to another flight: bring back the trip that joins them.
+  let chosen = legs.filter((leg) => kept.has(leg));
+  for (let i = 1; i < chosen.length && chosen.length < MOST_LEGS + 5; i += 1) {
+    const jump = haversineKm(points[chosen[i - 1].to], points[chosen[i].from]);
+    if (jump < 60) continue;
+    const between = legs.filter((leg) => leg.from >= chosen[i - 1].to && leg.to <= chosen[i].from);
+    const reach = (leg: Leg): number => haversineKm(points[leg.from], points[leg.to]);
+    const bridge = between.sort((a, b) => reach(b) - reach(a))[0];
+    if (!bridge || reach(bridge) < jump * 0.4) continue;
+    kept.add(bridge);
+    chosen = legs.filter((leg) => kept.has(leg));
+    i -= 1;
+  }
+  return chosen;
+}
+
+/** Ramer-Douglas-Peucker without recursion, so a year of points cannot overflow the stack. */
+export function simplify(points: WorldPoint[], tolerance: number): number[] {
+  const keep = new Uint8Array(points.length);
+  keep[0] = keep[points.length - 1] = 1;
+  const stack: [number, number][] = [[0, points.length - 1]];
+  while (stack.length > 0) {
+    const [a, b] = stack.pop()!;
+    const dx = points[b].x - points[a].x;
+    const dy = points[b].y - points[a].y;
+    const size = Math.hypot(dx, dy);
+    let worst = 0;
+    let at = -1;
+    for (let i = a + 1; i < b; i += 1) {
+      const px = points[i].x - points[a].x;
+      const py = points[i].y - points[a].y;
+      const off = size > 0 ? Math.abs(px * dy - py * dx) / size : Math.hypot(px, py);
+      if (off > worst) { worst = off; at = i; }
+    }
+    if (worst > tolerance && at > 0) { keep[at] = 1; stack.push([a, at], [at, b]); }
+  }
+  return [...keep.keys()].filter((i) => keep[i] === 1);
+}
+
+/** Rounds the corners of a polyline while keeping both ends fixed. */
+function roundCorners(points: WorldPoint[], passes: number): WorldPoint[] {
+  let line = points;
+  for (let pass = 0; pass < passes && line.length > 2; pass += 1) {
+    const next = [line[0]];
+    for (let i = 0; i < line.length - 1; i += 1) {
+      const a = line[i];
+      const b = line[i + 1];
+      if (i > 0) next.push({ x: a.x * 0.75 + b.x * 0.25, y: a.y * 0.75 + b.y * 0.25 });
+      if (i < line.length - 2) next.push({ x: a.x * 0.25 + b.x * 0.75, y: a.y * 0.25 + b.y * 0.75 });
+    }
+    next.push(line.at(-1)!);
+    line = next;
+  }
+  return line;
+}
+
+/** Bows a long straight hop like a flight on a map. */
+function flightArc(a: WorldPoint, b: WorldPoint): WorldPoint[] {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lift = Math.hypot(dx, dy) * 0.13;
+  const side = dx >= 0 ? 1 : -1;
+  const size = Math.hypot(dx, dy) || 1;
+  const steps = 48;
+  return Array.from({ length: steps - 1 }, (_, i) => {
+    const f = (i + 1) / steps;
+    const h = 4 * f * (1 - f) * lift * side;
+    return { x: a.x + dx * f + (dy / size) * h, y: a.y + dy * f - (dx / size) * h };
+  });
+}
+
+const WORLD_KM = 40_075;
+const FLIGHT_KM = 120;
+
+/** Fritsch-Carlson slopes: a smooth curve through the knots that never runs backwards. */
+function monotoneSlopes(knots: { time: number; at: number; stop: boolean }[]): number[] {
+  const n = knots.length;
+  const h: number[] = [];
+  const d: number[] = [];
+  for (let i = 0; i < n - 1; i += 1) {
+    h.push(knots[i + 1].time - knots[i].time);
+    d.push((knots[i + 1].at - knots[i].at) / h[i]);
+  }
+  return knots.map((knot, i) => {
+    if (knot.stop || i === 0 || i === n - 1 || d[i - 1] <= 0 || d[i] <= 0) return 0;
+    const w1 = 2 * h[i] + h[i - 1];
+    const w2 = h[i] + 2 * h[i - 1];
+    return (w1 + w2) / (w1 / d[i - 1] + w2 / d[i]);
+  });
+}
+
+function segmentAt<T>(items: T[], value: number, read: (item: T) => number): number {
+  let low = 0;
+  let high = items.length - 2;
+  while (low < high) {
+    const middle = (low + high + 1) >> 1;
+    if (read(items[middle]) <= value) low = middle; else high = middle - 1;
+  }
+  return Math.max(0, low);
+}
+
+export function distanceAt(journey: Pick<Journey, 'knots' | 'slopes'>, time: number): number {
+  const { knots, slopes } = journey;
+  if (time <= knots[0].time) return knots[0].at;
+  if (time >= knots.at(-1)!.time) return knots.at(-1)!.at;
+  const i = segmentAt(knots, time, (knot) => knot.time);
+  const h = knots[i + 1].time - knots[i].time;
+  const t = (time - knots[i].time) / h;
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return (2 * t3 - 3 * t2 + 1) * knots[i].at + (t3 - 2 * t2 + t) * h * slopes[i]
+    + (-2 * t3 + 3 * t2) * knots[i + 1].at + (t3 - t2) * h * slopes[i + 1];
+}
+
+export function pointAt(journey: Pick<Journey, 'path' | 'length'>, at: number): WorldPoint & { index: number } {
+  const { path, length } = journey;
+  if (path.length === 1) return { ...path[0], index: 0 };
+  const i = segmentAt(length, at, (value) => value);
+  const size = length[i + 1] - length[i];
+  const f = size > 0 ? Math.max(0, Math.min(1, (at - length[i]) / size)) : 0;
+  return { x: path[i].x + (path[i + 1].x - path[i].x) * f, y: path[i].y + (path[i + 1].y - path[i].y) * f, index: i };
+}
+
+export function buildJourney(input: GeoPoint[], find: Finder): Journey {
+  const points = input.filter((p, i) => i === 0 || p.latitude !== input[i - 1].latitude
+    || p.longitude !== input[i - 1].longitude || p.instant.getTime() !== input[i - 1].instant.getTime());
+  if (points.length === 0) throw new Error('empty-journey');
+  const visits = visitedPlaces(points, find);
+  const world = unwrapWorldPoints(points.map((p) => project(p.latitude, p.longitude)));
+  const distances = cumulativeDistances(points);
+  const legs = chooseLegs(points, distances, find);
+
+  // Lay the chosen legs end to end. Each knot says "be this far along the line at this moment".
+  const path: WorldPoint[] = [];
+  const knots: Journey['knots'] = [];
+  const totalWeight = legs.reduce((sum, leg) => sum + leg.weight, 0) || 1;
+  const floor = Math.min(MIN_LEG_SECONDS, TRAVEL_SECONDS / Math.max(1, legs.length));
+  const spare = TRAVEL_SECONDS - floor * legs.length;
+  const shares: { leg: Leg; seconds: number }[] = legs.map((leg) => ({ leg, seconds: floor + (spare * leg.weight) / totalWeight }));
+  let clock = INTRO_SECONDS;
+  const length: number[] = [];
+  /** Path indexes reached by air, where the ground below is not a place anyone visited. */
+  const air = new Set<number>();
+  const push = (point: WorldPoint): void => {
+    const previous = path.at(-1);
+    length.push(previous ? length.at(-1)! + Math.hypot(point.x - previous.x, point.y - previous.y) : 0);
+    path.push(point);
+  };
+  const windows: { leg: Leg; start: number; end: number }[] = [];
+  for (const { leg, seconds } of shares) {
+    const raw = world.slice(leg.from, leg.to + 1);
+    let minX = Infinity; let maxX = -Infinity; let minY = Infinity; let maxY = -Infinity;
+    for (const p of raw) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y); }
+    const extent = Math.max(maxX - minX, maxY - minY, 1e-7);
+    const line = simplify(raw, extent * 0.006).map((i) => ({ ...raw[i], source: leg.from + i }));
+    if (path.length > 0) line.unshift({ ...path.at(-1)!, source: leg.from });
+    // Runs of ground travel are rounded together. Long hops become arcs of their own.
+    const pieces: { points: WorldPoint[]; km: number }[] = [];
+    let run: WorldPoint[] = [line[0]];
+    for (let i = 1; i < line.length; i += 1) {
+      const latitudeScale = Math.cos((points[line[i].source].latitude * Math.PI) / 180);
+      const km = Math.hypot(line[i].x - line[i - 1].x, line[i].y - line[i - 1].y) * WORLD_KM * latitudeScale;
+      if (km > FLIGHT_KM) {
+        if (run.length > 1) pieces.push({ points: run, km: 0 });
+        pieces.push({ points: [line[i - 1], ...flightArc(line[i - 1], line[i]), line[i]], km });
+        run = [line[i]];
+      } else run.push(line[i]);
+    }
+    if (run.length > 1) pieces.push({ points: run, km: 0 });
+    const smooth = pieces.map((piece) => (piece.km ? piece.points : roundCorners(piece.points, 2)));
+    const sizes = smooth.map((piece) => {
+      let size = 0;
+      for (let i = 1; i < piece.length; i += 1) size += Math.hypot(piece[i].x - piece[i - 1].x, piece[i].y - piece[i - 1].y);
+      return size;
+    });
+    const costs = sizes.map((size) => Math.max(size, 1e-9) ** 0.3);
+    const costTotal = costs.reduce((a, b) => a + b, 0) || 1;
+    const start = clock;
+    // Arrive, breathe, move on. The pause is also when the place name can be read.
+    const pause = Math.min(0.75, Math.max(0.45, seconds * 0.36), seconds * 0.5);
+    const moving = seconds - pause;
+    if (path.length === 0) push(line[0]);
+    if (knots.length === 0) knots.push({ time: clock, at: 0, stop: true });
+    pieces.forEach((_, p) => {
+      for (const point of smooth[p].slice(1)) { push(point); if (pieces[p].km) air.add(path.length - 1); }
+      clock += (moving * costs[p]) / costTotal;
+      const at = length.at(-1)!;
+      if (at > knots.at(-1)!.at && clock > knots.at(-1)!.time) knots.push({ time: clock, at, stop: false });
+      else knots.at(-1)!.time = clock;
+    });
+    clock = start + moving;
+    knots.at(-1)!.time = clock;
+    knots.at(-1)!.stop = true;
+    windows.push({ leg, start, end: clock });
+    clock = start + seconds;
+    knots.push({ time: clock, at: length.at(-1)!, stop: true });
+  }
+  if (path.length === 0) push(world[0]);
+  if (knots.length === 0) knots.push({ time: INTRO_SECONDS, at: 0, stop: true });
+  if (knots.length === 1) knots.push({ time: FINALE_START, at: length.at(-1)!, stop: true });
+  knots.at(-1)!.stop = true;
+
+  // The clock of real dates follows the same windows.
+  const dates: Journey['dates'] = [];
+  const sourceTime = (index: number): number => {
+    const window = windows.find((w) => index <= w.leg.to) ?? windows.at(-1);
+    if (!window) return INTRO_SECONDS;
+    const f = (distances[index] - distances[window.leg.from]) / (window.leg.km || 1);
+    return window.start + (window.end - window.start) * Math.max(0, Math.min(1, f));
+  };
+  let lastDate = '';
+  points.forEach((point, i) => {
+    const date = dateKey(point);
+    if (date !== lastDate) { dates.push({ time: sourceTime(i), date }); lastDate = date; }
+  });
+
+  const journey = { path, length, knots, slopes: monotoneSlopes(knots) };
+  const xs = world.map((p) => p.x);
+  const ys = world.map((p) => p.y);
+  const minX = xs.reduce((a, b) => Math.min(a, b)); const maxX = xs.reduce((a, b) => Math.max(a, b));
+  const minY = ys.reduce((a, b) => Math.min(a, b)); const maxY = ys.reduce((a, b) => Math.max(a, b));
+
+  const background: Journey['background'] = [];
+  let block: number[] = [0];
+  const tolerance = Math.max(maxX - minX, maxY - minY) / 4000;
+  const flush = (): void => {
+    if (block.length > 1) {
+      const raw = block.map((i) => world[i]);
+      background.push({ points: simplify(raw, tolerance).map((i) => raw[i]), time: sourceTime(block.at(-1)!) });
+    }
+  };
+  for (let i = 1; i < world.length; i += 1) {
+    const gap = haversineKm(points[i - 1], points[i]) > FLIGHT_KM;
+    if (gap || block.length > 400) { flush(); block = gap ? [i] : [block.at(-1)!, i]; } else block.push(i);
+  }
+  flush();
+
+  const captions = buildCaptions(journey, air, find);
+  const stops: Journey['stops'] = [];
+  const addStop = (at: number, time: number): void => {
+    const p = pointAt(journey, at);
+    const name = find(latitudeOf(p.y), longitudeOf(p.x))?.name;
+    if (name && !stops.some((stop) => stop.name === name)) stops.push({ x: p.x, y: p.y, name, time });
+  };
+  addStop(0, INTRO_SECONDS);
+  knots.forEach((knot, i) => { if (i > 0 && knot.stop && knots[i - 1].stop) addStop(knot.at, knots[i - 1].time - 0.2); });
+  return {
+    ...journey, background, captions, dates, stops,
+    countries: groupCountries(visits),
+    distanceKm: distances.at(-1)!,
+    dayCount: new Set(points.map(dateKey)).size,
+    bounds: { x: (minX + maxX) / 2, y: (minY + maxY) / 2, width: maxX - minX, height: maxY - minY },
+  };
+}
+
+const CAPTION_STEP = 1 / 30;
+const MIN_CAPTION_SECONDS = 0.42;
+
+function latitudeOf(y: number): number {
+  return (Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180) / Math.PI;
+}
+
+function longitudeOf(x: number): number {
+  return (((x * 360) % 360) + 360) % 360 - 180;
+}
+
+/** Names what is under the marker, and names the destination while crossing between places. */
+function buildCaptions(journey: Pick<Journey, 'path' | 'length' | 'knots' | 'slopes'>, air: Set<number>, find: Finder): Caption[] {
+  const samples: { time: number; place: Place | null }[] = [];
+  for (let time = 0; time <= FINALE_START + 1e-6; time += CAPTION_STEP) {
+    const at = distanceAt(journey, time);
+    const p = pointAt(journey, at);
+    const flying = air.has(p.index + 1) && journey.length[p.index + 1] - at > 1e-9;
+    samples.push({ time, place: flying ? null : find(latitudeOf(p.y), longitudeOf(p.x)) });
+  }
+  const runs: { from: number; to: number; place: Place | null }[] = [];
+  for (const { time, place } of samples) {
+    const last = runs.at(-1);
+    if (last && last.place?.name === place?.name && last.place?.country === place?.country) last.to = time + CAPTION_STEP;
+    else runs.push({ from: time, to: time + CAPTION_STEP, place });
+  }
+  // A name that flashes past cannot be read, so it folds into whatever surrounds it.
+  const readable = runs.filter((run) => run.place && run.to - run.from >= MIN_CAPTION_SECONDS);
+  if (readable.length === 0) {
+    const longest = runs.filter((run) => run.place).sort((a, b) => (b.to - b.from) - (a.to - a.from))[0];
+    if (!longest) return [];
+    readable.push(longest);
+  }
+  const captions: Caption[] = [];
+  readable.forEach((run, i) => {
+    const previous = captions.at(-1);
+    const place = run.place!;
+    if (previous && previous.text === place.name) { previous.to = run.to; return; }
+    if (previous) {
+      const gap = run.from - previous.to;
+      if (gap > 0.5) captions.push({ from: previous.to, to: run.from, text: `${previous.text} → ${place.name}`, country: place.country, moving: true });
+      else previous.to = run.from - gap / 2;
+    }
+    captions.push({ from: i === 0 ? 0 : captions.at(-1)!.to, to: run.to, text: place.name, country: place.country, moving: false });
+  });
+  captions.at(-1)!.to = FINALE_START;
+  return captions;
+}
+
+/* ---------------------------------------------------------------- camera */
+
+const CAMERA_RATE = 30;
+const MIN_SPAN = 9 / WORLD_KM;
+
+function blur(values: number[], sigmaSeconds: number): number[] {
+  const radius = Math.ceil(sigmaSeconds * CAMERA_RATE * 2.5);
+  const kernel = Array.from({ length: radius * 2 + 1 }, (_, i) => Math.exp(-0.5 * ((i - radius) / (sigmaSeconds * CAMERA_RATE)) ** 2));
+  const total = kernel.reduce((a, b) => a + b, 0);
+  return values.map((_, i) => {
+    let sum = 0;
+    for (let k = 0; k < kernel.length; k += 1) {
+      sum += kernel[k] * values[Math.max(0, Math.min(values.length - 1, i + k - radius))];
+    }
+    return sum / total;
+  });
+}
+
+function dilate(values: number[], seconds: number): number[] {
+  const radius = Math.ceil(seconds * CAMERA_RATE);
+  return values.map((_, i) => {
+    let top = -Infinity;
+    for (let k = Math.max(0, i - radius); k <= Math.min(values.length - 1, i + radius); k += 1) top = Math.max(top, values[k]);
+    return top;
+  });
+}
+
+const smoother = (t: number): number => { const x = Math.max(0, Math.min(1, t)); return x * x * x * (x * (x * 6 - 15) + 10); };
+
+/**
+ * Precomputes the whole camera move. It looks ahead along the route, so it is already gliding when
+ * the marker sets off, and the zoom envelope is wide enough that the marker cannot leave the frame.
+ */
+export function buildCamera(journey: Journey, aspect: number): (time: number) => CameraPose {
+  // Runs to the end of the film, so the last glide settles instead of stopping dead at the finale.
+  const count = Math.round(VIDEO_SECONDS * CAMERA_RATE) + 1;
+  const marker = Array.from({ length: count }, (_, i) => pointAt(journey, distanceAt(journey, i / CAMERA_RATE)));
+  const wide = Math.max(1, aspect);
+  const tall = Math.max(1, 1 / aspect);
+  const windowSpan = marker.map((_, i) => {
+    let minX = Infinity; let maxX = -Infinity; let minY = Infinity; let maxY = -Infinity;
+    for (let k = Math.max(0, i - 9); k <= Math.min(count - 1, i + 9); k += 3) {
+      minX = Math.min(minX, marker[k].x); maxX = Math.max(maxX, marker[k].x);
+      minY = Math.min(minY, marker[k].y); maxY = Math.max(maxY, marker[k].y);
+    }
+    return Math.max(MIN_SPAN, ((maxX - minX) / wide) * 1.5, ((maxY - minY) / tall) * 1.9);
+  });
+  const x = blur(marker.map((p) => p.x), 0.7);
+  const y = blur(marker.map((p) => p.y), 0.7);
+  const needed = marker.map((p, i) => Math.max(windowSpan[i], (Math.abs(p.x - x[i]) * 2) / (wide * 0.62), (Math.abs(p.y - y[i]) * 2) / (tall * 0.5)));
+  const span = blur(dilate(needed.map(Math.log), 0.6), 0.35).map(Math.exp);
+
+  const overview: CameraPose = {
+    x: journey.bounds.x,
+    y: journey.bounds.y,
+    span: Math.max(MIN_SPAN * 1.6, (journey.bounds.width / wide) * 1.35, (journey.bounds.height / tall) * 1.9),
+  };
+  return (time) => {
+    const f = Math.max(0, Math.min(count - 1.001, time * CAMERA_RATE));
+    const i = Math.floor(f);
+    const r = f - i;
+    const mix = (list: number[]): number => list[i] + ((list[i + 1] ?? list[i]) - list[i]) * r;
+    const pose = { x: mix(x), y: mix(y), span: mix(span) };
+    // Sit the action slightly high: the place name owns the bottom of the frame.
+    pose.y += pose.span * tall * 0.06;
+    if (time <= FINALE_START) return pose;
+    const t = smoother((time - FINALE_START) / 4.4);
+    const logSpan = Math.log(pose.span) + (Math.log(overview.span) - Math.log(pose.span)) * t;
+    const zoomed = Math.exp(logSpan);
+    // Pan in step with the zoom so the pull-back reads as one move.
+    const travelled = Math.abs(overview.span - pose.span) > pose.span * 0.01 ? (zoomed - pose.span) / (overview.span - pose.span) : t;
+    const drift = 1 + 0.03 * smoother((time - FINALE_START) / 7);
+    return { x: pose.x + (overview.x - pose.x) * travelled, y: pose.y + (overview.y - pose.y) * travelled, span: zoomed * drift };
+  };
+}

@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="description" content="把 Google 時間軸變成 30 秒的回顧影片。檔案只在你的瀏覽器裡處理。" />
+    <title>時間軸回顧影片</title>
+    <link rel="icon" href="../icon.svg" />
+    <script type="module" src="/src/recap/main.ts"></script>
+  </head>
+  <body>
+    <main>
+      <section class="controls">
+        <h1>時間軸回顧影片</h1>
+        <p class="lead">選一段時間，做成 30 秒的影片。</p>
+
+        <div class="step">
+          <h2>時間軸檔案</h2>
+          <label class="drop" id="drop">
+            <input type="file" id="file" accept=".json,application/json" />
+            <strong id="file-name">選擇或拖入 Timeline.json</strong>
+            <span id="file-info">檔案只在這個瀏覽器裡讀取，不會上傳。</span>
+          </label>
+          <div class="row">
+            <button type="button" class="text" id="demo">先用示範資料看看</button>
+            <details><summary>怎麼取得檔案？</summary>
+              <p><b>Android：</b>設定 → 位置資訊 → 定位服務 → 時間軸 → 匯出時間軸資料。</p>
+              <p><b>iPhone：</b>Google 地圖 → 個人資料相片 → 設定 → 位置與隱私權 → 匯出時間軸資料。</p>
+            </details>
+          </div>
+        </div>
+
+        <fieldset class="step" id="settings" disabled>
+          <h2>回顧時間</h2>
+          <div class="segments" role="radiogroup" aria-label="回顧方式">
+            <label><input type="radio" name="mode" value="year" checked /><span>年度回顧</span></label>
+            <label><input type="radio" name="mode" value="month" /><span>月度回顧</span></label>
+            <label><input type="radio" name="mode" value="range" /><span>指定日期</span></label>
+          </div>
+          <div class="period">
+            <label data-mode="year">年份<select id="year"></select></label>
+            <label data-mode="month" hidden>月份<select id="month"></select></label>
+            <label data-mode="range" hidden>開始<input type="date" id="start" /></label>
+            <label data-mode="range" hidden>結束<input type="date" id="end" /></label>
+          </div>
+
+          <h2>影片風格</h2>
+          <div class="themes" id="themes" role="radiogroup" aria-label="影片風格"></div>
+
+          <h2>細節</h2>
+          <div class="period">
+            <label class="wide">片頭標題<input type="text" id="title" maxlength="24" /></label>
+            <label>配樂<select id="music"></select></label>
+            <label>畫面比例<select id="aspect"><option value="portrait">直式 9:16</option><option value="square">方形 1:1</option><option value="landscape">橫式 16:9</option></select></label>
+            <label>畫質<select id="quality"><option value="1080-30">1080p</option><option value="1080-60">1080p 60 fps（更順，較慢）</option><option value="720-30">720p（較快）</option></select></label>
+          </div>
+        </fieldset>
+      </section>
+
+      <section class="viewer" aria-label="預覽">
+        <div class="screen" id="screen">
+          <canvas id="canvas" width="540" height="960"></canvas>
+          <p id="empty">選好檔案後，這裡會播放你的回顧。</p>
+        </div>
+        <div class="transport" id="transport" hidden>
+          <button type="button" id="play" aria-label="播放">播放</button>
+          <input type="range" id="seek" min="0" max="30" step="0.01" value="0" aria-label="播放位置" />
+          <output id="clock">0:00</output>
+        </div>
+        <button type="button" class="primary" id="export" disabled>製作影片</button>
+        <button type="button" class="text" id="cancel" hidden>取消</button>
+        <progress id="progress" max="1" value="0" hidden></progress>
+        <p id="status" role="status" aria-live="polite"></p>
+        <div id="result" hidden>
+          <video id="video" controls playsinline></video>
+          <div class="row"><a class="primary" id="download" download>下載 MP4</a><button type="button" class="text" id="share" hidden>分享</button></div>
+        </div>
+        <p class="fine">預覽和製作時，底圖會向 OpenFreeMap 請求路線經過區域的圖磚。地名資料：GeoNames、Wikidata、taiwan-atlas。</p>
+      </section>
+    </main>
+    <audio id="audio" preload="auto"></audio>
+  </body>
+</html>

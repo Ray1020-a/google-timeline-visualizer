@@ -107,7 +107,7 @@ function staticSeoPages(): Plugin {
     },
     transformIndexHtml(html, ctx) {
       const normalized = (ctx.filename ?? ctx.path ?? '').replaceAll('\\', '/');
-      if (normalized.endsWith('/app/index.html')) return html;
+      if (normalized.endsWith('/app/index.html') || normalized.endsWith('/recap/index.html')) return html;
       return injectRootLandingSeo(html);
     },
     generateBundle(_options, bundle) {
@@ -205,7 +205,7 @@ export default defineConfig({
   build: {
     target: 'safari16.4',
     manifest: true,
-    rollupOptions: { input: { landing: resolve(import.meta.dirname, 'index.html'), app: resolve(import.meta.dirname, 'app/index.html') } },
+    rollupOptions: { input: { landing: resolve(import.meta.dirname, 'index.html'), app: resolve(import.meta.dirname, 'app/index.html'), recap: resolve(import.meta.dirname, 'recap/index.html') } },
   },
   test: {
     environment: 'node',

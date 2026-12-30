@@ -1,0 +1,93 @@
+import { ALL_FORMATS, BufferSource, CanvasSource, EncodedAudioPacketSource, EncodedPacketSink, Input, Mp4OutputFormat, Output, Quality, StreamTarget } from 'mediabunny';
+import { createMp4OutputSink } from '../mp4-sink';
+import type { Mp4ExportResult } from '../mp4-sink';
+import { buildVideoFormat, estimatedOutputBytes, MAX_OPFS_OUTPUT_BYTES, probeVideoFormat } from '../video-format';
+import type { VideoAspectRatio } from '../video-format';
+import { Basemap } from './basemap';
+import { buildCamera, VIDEO_SECONDS } from './journey';
+import type { Journey } from './journey';
+import { renderFrame } from './render';
+import type { Texts } from './stage';
+import type { Theme } from './themes';
+
+export class UnsupportedVideoError extends Error {}
+
+export interface RecapExport {
+  journey: Journey;
+  theme: Theme;
+  texts: Texts;
+  aspect: VideoAspectRatio;
+  shortEdge: number;
+  frameRate: number;
+  /** AAC in an MP4 container. Its packets are copied as they are, so no browser audio encoder is needed. */
+  soundtrack: ArrayBuffer | null;
+  onProgress: (fraction: number) => void;
+  signal: AbortSignal;
+}
+
+export async function exportRecap(options: RecapExport): Promise<Mp4ExportResult> {
+  const { journey, theme, texts, signal } = options;
+  const format = buildVideoFormat(options.aspect, options.shortEdge, options.frameRate);
+  const codec = await probeVideoFormat(format);
+  if (!codec) throw new UnsupportedVideoError();
+  const sink = await createMp4OutputSink({
+    maxBytes: MAX_OPFS_OUTPUT_BYTES, estimatedBytes: estimatedOutputBytes(format, VIDEO_SECONDS), signal,
+  });
+  const canvas = document.createElement('canvas');
+  canvas.width = format.width;
+  canvas.height = format.height;
+  const camera = buildCamera(journey, format.width / format.height);
+  let map: Basemap | null = null;
+  let output: Output | null = null;
+  try {
+    map = new Basemap(theme.map, format.width, format.height, camera(0));
+    const frames = VIDEO_SECONDS * format.frameRate;
+    output = new Output({
+      format: new Mp4OutputFormat({ fastStart: 'reserve' }),
+      target: new StreamTarget(new WritableStream({ write: ({ data, position }) => sink.write(data, position, signal) }), { chunked: true, chunkSize: 2 * 1024 * 1024 }),
+    });
+    const video = new CanvasSource(canvas, { codec: 'avc', fullCodecString: codec, quality: new Quality({ bitrate: format.bitrate }), keyFrameInterval: 2 });
+    output.addVideoTrack(video, { frameRate: format.frameRate, maximumPacketCount: frames });
+
+    let music: { source: EncodedAudioPacketSource; packets: Awaited<ReturnType<EncodedPacketSink['getFirstPacket']>>[]; config: AudioDecoderConfig } | null = null;
+    if (options.soundtrack) {
+      const input = new Input({ source: new BufferSource(options.soundtrack), formats: ALL_FORMATS });
+      const track = await input.getPrimaryAudioTrack();
+      const config = await track?.getDecoderConfig();
+      if (track && config) {
+        const packets = [];
+        for await (const packet of new EncodedPacketSink(track).packets()) {
+          // The first AAC packet is encoder padding that sits before zero.
+          if (packet.timestamp >= 0 && packet.timestamp < VIDEO_SECONDS) packets.push(packet);
+        }
+        music = { source: new EncodedAudioPacketSource('aac'), packets, config };
+        output.addAudioTrack(music.source, { maximumPacketCount: packets.length });
+      }
+    }
+    output.setMetadataTags({ title: texts.title });
+    await output.start();
+
+    let nextPacket = 0;
+    for (let frame = 0; frame < frames; frame += 1) {
+      signal.throwIfAborted();
+      const time = frame / format.frameRate;
+      const pose = camera(time);
+      renderFrame(canvas, await map.paintComplete(pose, signal), theme, journey, pose, time, texts);
+      await video.add(time, 1 / format.frameRate);
+      // Keep the two tracks interleaved so players can start before the file has fully loaded.
+      while (music && nextPacket < music.packets.length && music.packets[nextPacket]!.timestamp <= time + 0.5) {
+        await music.source.add(music.packets[nextPacket]!, nextPacket === 0 ? { decoderConfig: music.config } : undefined);
+        nextPacket += 1;
+      }
+      options.onProgress((frame + 1) / frames);
+    }
+    await output.finalize();
+    return await sink.finalize(signal);
+  } catch (error) {
+    await output?.cancel().catch(() => undefined);
+    await sink.abort().catch(() => undefined);
+    throw error;
+  } finally {
+    map?.dispose();
+  }
+}
