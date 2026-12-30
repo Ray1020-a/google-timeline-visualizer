@@ -47,7 +47,7 @@ describe('static SEO guide pages', () => {
       expect(html, page.relPath).toContain(`<link rel="canonical" href="${page.canonicalUrl}">`);
       expect(html, page.relPath).toContain(`href="${FEEDBACK_FORM_URL}"`);
       expect(html, page.relPath).toContain(`href="${SITE_BASE_PATH}app/#lang=${page.locale}"`);
-      expect(html, page.relPath).toContain('G-TWMTXZ388P');
+      expect(html, page.relPath).not.toMatch(/googletagmanager|googlesyndication|G-[A-Z0-9]{10}|ca-pub-/);
       expect(html, page.relPath).not.toContain('google-timeline-visualizer/discussions');
 
       for (const alt of guideLocalesForSlug(page.slug)) {

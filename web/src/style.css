@@ -36,67 +36,6 @@ button, input, select, .button { font: inherit; }
   padding: 0;
 }
 
-.ad-rail {
-  margin: 24px 0 12px;
-  min-width: 0;
-}
-
-.ad-rail-card {
-  padding: 14px 16px 16px;
-  border: 1px solid rgba(92, 75, 82, 0.12);
-  border-radius: 20px;
-  background: rgba(255, 255, 255, 0.82);
-  text-align: center;
-  min-height: 116px;
-  overflow: hidden;
-}
-
-.ad-label {
-  margin: 0 0 8px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: #806b74;
-}
-
-.ad-rail-card ins.adsbygoogle {
-  display: block;
-  width: 100%;
-}
-
-@media (min-width: 1080px) {
-  .app-layout {
-    width: min(100% - 48px, 1000px);
-    display: grid;
-    grid-template-columns: minmax(0, 640px) 300px;
-    column-gap: 40px;
-    align-items: start;
-  }
-
-  .shell {
-    grid-column: 1;
-    grid-row: 1;
-  }
-
-  .app-footer {
-    grid-column: 1;
-    grid-row: 2;
-  }
-
-  .ad-rail {
-    grid-column: 2;
-    grid-row: 1 / span 2;
-    position: sticky;
-    top: 24px;
-    margin: 84px 0 0;
-  }
-
-  .ad-rail-card {
-    min-height: 280px;
-  }
-}
-
 .app-header { margin: 4px 0 22px; }
 
 .preview-banner {

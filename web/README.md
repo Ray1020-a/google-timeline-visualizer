@@ -65,7 +65,7 @@ The map style selector offers image maps for browsers without working WebGL or
 for users who prefer the previous renderer. It keeps the two simultaneous tile
 loads and 32 MiB decoded-image cache. When vector map loading fails after map
 consent, preview and export visibly switch the selector to image maps and retry
-once automatically while reporting the vector error to analytics. Subsequent
+once automatically. Subsequent
 failures stop and show recovery guidance.
 Cancellation and completion release the map, background, and listeners. Every
 export retains OpenStreetMap/CARTO attribution, and vector videos include the CARTO
@@ -87,8 +87,8 @@ Cancel waits for resource cleanup before another job can start.
 
 - Timeline files, coordinates, dates, titles, frames, and generated media stay local.
 - No account, location permission, or broad file permission is needed.
-- Cloudflare Web Analytics measures aggregate site traffic. The application does not
-  add private Timeline contents or generated media to analytics events.
+- The pages contain no Google Analytics or advertising code. Cloudflare Web Analytics
+  may measure aggregate site traffic where the host enables it.
 - CARTO receives map tile requests only after the user accepts the map notice.
 - Static application assets may be cached after use. The service worker initially
   precaches only landing essentials, never the encoder, import worker, demo video,

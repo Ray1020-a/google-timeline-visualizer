@@ -2,7 +2,7 @@
 
 [English](privacy-web.md) · [Bahasa Indonesia](privacy-web.id.md)
 
-**Tarikh kuat kuasa:** 25 Disember 2026
+**Tarikh kuat kuasa:** 30 Disember 2026
 
 **Pembangun:** MahlerLab
 
@@ -20,7 +20,7 @@ Aplikasi web tidak meminta akaun Google, lokasi peranti, kenalan, foto, pengecam
 
 Laman awam dihoskan dengan GitHub Pages dan disiarkan melalui Cloudflare. Permintaan web biasa mendedahkan maklumat rangkaian standard seperti alamat IP, ejen pengguna, halaman yang diminta dan masa permintaan kepada penyedia pengehosan tersebut.
 
-Laman yang dihoskan menggunakan Cloudflare Web Analytics dan Google Analytics 4 untuk mengukur trafik laman agregat dan peristiwa aliran kerja. Google Analytics 4 dikonfigurasikan dengan Google Signals dan isyarat pemperibadian iklan dimatikan, awalan kuki khusus (`tlv`), serta rentetan kueri dilucutkan daripada URL halaman dan perujuk yang dilaporkan. Aplikasi web juga menghantar peristiwa aliran kerja yang tidak mengandungi data Garis Masa atau butiran peribadi, yang dipautkan kepada pengecam pelayar rawak yang disimpan dalam kuki `tlv` (seperti peralihan langkah aliran kerja, klik butang, julat saiz fail kasar, dimensi eksport yang dipilih serta kod keserasian atau ralat yang disenaraikan). Nama fail Garis Masa, kandungan fail, koordinat laluan, tarikh yang dipilih, tajuk, bingkai video, mesej ralat mentah dan media yang dijana tidak pernah dihantar ke analitik. Anda boleh memilih keluar dengan mengehadkan kuki dalam tetapan pelayar anda atau menggunakan [Alat Tambah Pelayar Pilih Keluar Google Analytics](https://tools.google.com/dlpage/gaoptout).
+Cloudflare Web Analytics boleh mengukur trafik laman agregat. Aplikasi web tidak mengandungi kod Google Analytics, tidak menetapkan kuki analitik dan tidak menghantar peristiwa aliran kerja.
 
 ## Permintaan peta
 
@@ -30,15 +30,9 @@ Aplikasi web tidak menghantar JSON Garis Masa, senarai laluan lengkap, tajuk, bi
 
 Di bawah Terma Peta Asas CARTO semasa, CARTO memproses maklumat permintaan bagi pihak pembangun, memotong alamat IP apabila permintaan tiba dan menyimpan log permintaan yang terhasil di Amerika Syarikat selama 30 hari. CARTO juga boleh memproses maklumat ini di bawah notis privasi dan perjanjian pemprosesan datanya.
 
-## Status iklan dan persetujuan
+## Iklan
 
-Halaman pendaratan web dan aplikasi web memaparkan iklan manual Google AdSense dalam slot iklan yang dilabelkan dengan jelas. Iklan automatik tidak didayakan.
-
-Laman ini menggunakan platform pengurusan persetujuan (CMP) yang diperakui Google apabila diperlukan, termasuk untuk pelawat di EEA, United Kingdom dan Switzerland. Mesej persetujuan menerangkan kuki atau storan setempat pengiklanan, pilihan pengiklanan yang diperibadikan dan tidak diperibadikan, serta cara menarik balik atau menukar pilihan. Menolak persetujuan iklan tidak menghalang penggunaan aliran kerja penciptaan video.
-
-Apabila iklan disiarkan, Google dan rakan kongsi iklannya mungkin menerima maklumat permintaan web biasa seperti alamat IP, ejen pengguna, URL halaman dan isyarat persetujuan. Mereka mungkin menggunakan kuki atau storan setempat untuk pengiklanan, had kekerapan, pencegahan penipuan dan pengukuran mengikut persetujuan pengguna dan undang-undang yang berkenaan. Aplikasi tidak pernah menambah kandungan fail Garis Masa, koordinat laluan, tarikh yang dipilih, tajuk, bingkai video atau media yang dijana kepada permintaan iklan.
-
-Pengguna boleh menyemak atau menukar pilihan pengiklanan yang diperibadikan melalui [Pusat Iklan Saya Google](https://myadcenter.google.com/) dan melalui kawalan persetujuan yang dipaparkan di laman.
+Aplikasi web tidak mengandungi kod pengiklanan dan tidak memaparkan iklan.
 
 ## Storan pelayar
 
@@ -56,5 +50,3 @@ Pemapar menyimpan sumber peta dan imej latar belakang yang boleh digunakan semul
 - [Notis Privasi CARTO](https://carto.com/privacy/)
 - [Terma Peta Asas CARTO](https://carto.com/legal/basemap-terms/)
 - [Dasar Privasi OpenStreetMap](https://osmfoundation.org/wiki/Privacy_Policy)
-- [Dasar dan Syarat Pengiklanan Google](https://policies.google.com/technologies/ads)
-- [Dasar Privasi Google](https://policies.google.com/privacy)

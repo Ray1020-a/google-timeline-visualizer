@@ -23,7 +23,6 @@ export const flowMs = {
   androidHelp: 'Mahu menyertai ujian terbuka? Tidak perlu jemputan.',
   enrolled: 'Sertai ujian terbuka Google Play',
   privacy: 'Privasi',
-  advertisement: 'Iklan',
   language: 'Bahasa',
   system: 'Lalai sistem',
   home: 'Utama',

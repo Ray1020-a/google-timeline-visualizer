@@ -733,38 +733,6 @@ function googleHelpUrl(platform: 'Android' | 'iOS', locale: LocaleTag): string {
   return `https://support.google.com/maps/answer/6258979?hl=${encodeURIComponent(locale)}&co=GENIE.Platform%3D${platform}`;
 }
 
-const GA4_SNIPPET = `  <script>
-    (function () {
-      if (location.hostname === "localhost" || location.hostname === "127.0.0.1") return;
-      function cleanUrl(value) {
-        if (!value) return "";
-        try {
-          var url = new URL(value, location.origin);
-          return url.origin + url.pathname;
-        } catch (error) {
-          return "";
-        }
-      }
-      window.dataLayer = window.dataLayer || [];
-      function gtag() { window.dataLayer.push(arguments); }
-      window.gtag = gtag;
-      gtag("js", new Date());
-      gtag("config", "G-TWMTXZ388P", {
-        allow_google_signals: false,
-        allow_ad_personalization_signals: false,
-        cookie_domain: location.hostname,
-        cookie_prefix: "tlv",
-        cookie_flags: "SameSite=Lax;Secure",
-        page_location: cleanUrl(location.href),
-        page_referrer: cleanUrl(document.referrer)
-      });
-      var script = document.createElement("script");
-      script.async = true;
-      script.src = "https://www.googletagmanager.com/gtag/js?id=G-TWMTXZ388P";
-      document.head.appendChild(script);
-    })();
-  </script>`;
-
 const GUIDE_STYLE = `    :root{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#24191d;background:#fff7fa;font-synthesis:none;line-height:1.65}
     *{box-sizing:border-box}body{margin:0}a{color:#8c003b;text-underline-offset:3px}
     .page{max-width:820px;margin:auto;padding:24px 22px 48px}
@@ -911,7 +879,6 @@ function renderGuideShell(params: {
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#fff7fa">
   <meta name="description" content="${escapeHtml(description)}">
-${GA4_SNIPPET}
   <link rel="canonical" href="${canonical}">
 ${renderGuideHreflang(slug)}
   <meta property="og:title" content="${escapeHtml(title)}">

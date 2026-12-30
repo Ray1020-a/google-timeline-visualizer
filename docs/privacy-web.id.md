@@ -2,7 +2,7 @@
 
 [English](privacy-web.md) · [Bahasa Melayu](privacy-web.ms.md)
 
-**Tanggal berlaku:** 25 Desember 2026
+**Tanggal berlaku:** 30 Desember 2026
 
 **Pengembang:** MahlerLab
 
@@ -20,7 +20,7 @@ Aplikasi web tidak meminta akun Google, lokasi perangkat, kontak, foto, pengiden
 
 Situs publik di-host dengan GitHub Pages dan disajikan melalui Cloudflare. Permintaan web normal memperlihatkan informasi jaringan standar seperti alamat IP, agen pengguna, halaman yang diminta, dan waktu permintaan kepada penyedia hosting tersebut.
 
-Situs yang di-host menggunakan Cloudflare Web Analytics dan Google Analytics 4 untuk mengukur trafik situs agregat dan peristiwa alur kerja. Google Analytics 4 dikonfigurasi dengan Google Signals dan sinyal personalisasi iklan dinonaktifkan, awalan cookie khusus (`tlv`), serta string kueri dihapus dari URL halaman dan perujuk yang dilaporkan. Aplikasi web juga mengirim peristiwa alur kerja yang tidak berisi data Linimasa atau detail pribadi, yang ditautkan ke pengidentifikasi browser acak yang disimpan dalam cookie `tlv` (seperti transisi langkah alur kerja, klik tombol, rentang ukuran file kasar, dimensi ekspor yang dipilih, serta kode kompatibilitas atau kesalahan yang telah ditetapkan). Nama file Linimasa, isi file, koordinat rute, tanggal yang dipilih, judul, frame video, pesan kesalahan mentah, dan media yang dihasilkan tidak pernah dikirim ke analitik. Anda dapat memilih keluar dengan membatasi cookie di setelan browser Anda atau menggunakan [Add-on Browser untuk Memilih Keluar dari Google Analytics](https://tools.google.com/dlpage/gaoptout).
+Cloudflare Web Analytics dapat mengukur trafik situs agregat. Aplikasi web tidak berisi kode Google Analytics, tidak menyetel cookie analitik, dan tidak mengirim peristiwa alur kerja.
 
 ## Permintaan peta
 
@@ -30,15 +30,9 @@ Aplikasi web tidak mengirim JSON Linimasa, daftar rute lengkap, judul, frame vid
 
 Berdasarkan Ketentuan Peta Dasar CARTO saat ini, CARTO memproses informasi permintaan atas nama pengembang, memotong alamat IP saat permintaan masuk, dan menyimpan log permintaan yang dihasilkan di Amerika Serikat selama 30 hari. CARTO juga dapat memproses informasi ini berdasarkan pemberitahuan privasi dan perjanjian pemrosesan datanya.
 
-## Status iklan dan persetujuan
+## Iklan
 
-Halaman arahan web dan aplikasi web menampilkan iklan manual Google AdSense pada slot iklan yang diberi label jelas. Iklan otomatis tidak diaktifkan.
-
-Situs menggunakan platform manajemen persetujuan (CMP) bersertifikasi Google jika diperlukan, termasuk untuk pengunjung di EEA, Inggris Raya, dan Swiss. Pesan persetujuan menjelaskan cookie atau penyimpanan lokal iklan, pilihan iklan yang dipersonalisasi dan non-personalisasi, serta cara menarik atau mengubah pilihan. Menolak persetujuan iklan tidak menghalangi penggunaan alur kerja pembuatan video.
-
-Saat iklan ditayangkan, Google dan mitra iklannya dapat menerima informasi permintaan web normal seperti alamat IP, agen pengguna, URL halaman, dan sinyal persetujuan. Mereka dapat menggunakan cookie atau penyimpanan lokal untuk periklanan, pembatasan frekuensi, pencegahan penipuan, dan pengukuran sesuai persetujuan pengguna dan hukum yang berlaku. Aplikasi tidak pernah menambahkan isi file Linimasa, koordinat rute, tanggal yang dipilih, judul, frame video, atau media yang dihasilkan ke permintaan iklan.
-
-Pengguna dapat meninjau atau mengubah pilihan iklan yang dipersonalisasi melalui [Pusat Iklan Saya Google](https://myadcenter.google.com/) dan melalui kontrol persetujuan yang ditampilkan di situs.
+Aplikasi web tidak berisi kode iklan dan tidak menampilkan iklan.
 
 ## Penyimpanan browser
 
@@ -56,5 +50,3 @@ Perender menyimpan sumber daya peta dan gambar latar belakang yang dapat digunak
 - [Pemberitahuan Privasi CARTO](https://carto.com/privacy/)
 - [Ketentuan Peta Dasar CARTO](https://carto.com/legal/basemap-terms/)
 - [Kebijakan Privasi OpenStreetMap](https://osmfoundation.org/wiki/Privacy_Policy)
-- [Kebijakan dan Persyaratan Periklanan Google](https://policies.google.com/technologies/ads)
-- [Kebijakan Privasi Google](https://policies.google.com/privacy)

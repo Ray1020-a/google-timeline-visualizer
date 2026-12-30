@@ -313,13 +313,12 @@ describe('web funnel analytics', () => {
 
   it('documents workflow events accurately in docs/privacy-web.md', () => {
     const privacy = readFileSync(new URL('../../docs/privacy-web.md', import.meta.url), 'utf8').replace(/\s+/g, ' ');
-    expect(privacy).toContain('**Effective date:** December 25, 2026');
+    expect(privacy).toContain('**Effective date:** December 30, 2026');
     expect(privacy).toContain('switches to CARTO image map tiles once automatically and displays a notice');
     expect(privacy).toContain('Origin Private File System');
     expect(privacy).toContain('attempts to delete idle files when the page closes');
     expect(privacy).toContain('leftover files are removed on the next visit');
-    expect(privacy).toContain('workflow events that contain no Timeline data');
-    expect(privacy).toContain('random browser identifier stored in the `tlv` cookie');
+    expect(privacy).toContain('sends no workflow events');
     expect(privacy).not.toMatch(/anonymous\s+(workflow|analytics|events)/i);
   });
 

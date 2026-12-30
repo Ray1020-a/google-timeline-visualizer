@@ -22,7 +22,6 @@ export const flowId = {
   androidHelp: 'Ingin bergabung dengan pengujian terbuka? Tidak perlu undangan.',
   enrolled: 'Bergabung dengan pengujian terbuka Google Play',
   privacy: 'Privasi',
-  advertisement: 'Iklan',
   language: 'Bahasa',
   system: 'Default sistem',
   home: 'Beranda',

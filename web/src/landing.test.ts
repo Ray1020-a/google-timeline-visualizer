@@ -35,11 +35,10 @@ describe('landing priorities', () => {
       for (const text of Object.values(FLOW_STRINGS[locale])) expect(text.length).toBeGreaterThan(0);
     }
   });
-  it('annotates advertisement labels and aria-labels for localization', () => {
+  it('carries no Google Analytics or advertising code', () => {
     for (const path of ['../index.html', '../app/index.html']) {
       const html = readFileSync(new URL(path, import.meta.url), 'utf8');
-      expect(html, path).toContain('data-flow-aria="advertisement"');
-      expect(html, path).toContain('data-flow="advertisement"');
+      expect(html, path).not.toMatch(/googletagmanager|gtag\(|googlesyndication|adsbygoogle|adsense|ca-pub-|advertisement/i);
     }
   });
   it.each([

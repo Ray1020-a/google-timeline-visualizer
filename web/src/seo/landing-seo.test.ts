@@ -109,7 +109,6 @@ describe('landing SEO and 12-locale static generation', () => {
       expect(html, locale).toContain(`href="${webPrivacyPolicyUrl(locale)}"`);
       expect(html, locale).toContain(`<button id="share-app" type="button">${SHARE_STRINGS[locale].button}</button>`);
       expect(html, locale).toContain(`data-flow="heroTitle">${FLOW_STRINGS[locale].heroTitle.replaceAll('&', '&amp;')}`);
-      expect(html, locale).toContain(`aria-label="${FLOW_STRINGS[locale].advertisement.replaceAll('&', '&amp;')}"`);
     }
   });
 

@@ -36,22 +36,15 @@ def test_web_app_links_directly_to_public_play_listing() -> None:
     assert 'docs/privacy-web.md' in app
 
 
-def test_web_advertising_is_configured_and_disclosed() -> None:
-    landing = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
-    app = (ROOT / "web" / "app" / "index.html").read_text(encoding="utf-8")
+def test_web_pages_carry_no_google_tracking_or_ads() -> None:
+    web = ROOT / "web"
+    pages = [web / "index.html", web / "app" / "index.html", web / "recap" / "index.html", web / "src" / "seo" / "guides.ts"]
     policy = (ROOT / "docs" / "privacy-web.md").read_text(encoding="utf-8")
-    script_src = "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-4628399954212784"
 
-    for html in (landing, app):
-        assert '<meta name="google-adsense-account" content="ca-pub-4628399954212784"' in html
-        assert script_src in html
-        assert 'class="adsbygoogle"' in html
-        assert 'aria-label="Advertisement"' in html
+    for page in pages:
+        source = page.read_text(encoding="utf-8")
+        for marker in ("googletagmanager", "googlesyndication", "adsbygoogle", "google-adsense", "gtag(", "ca-pub-"):
+            assert marker not in source, f"{marker} in {page}"
 
-    assert '<link rel="canonical" href="https://ahn-lab.org/google-timeline-visualizer/"' in landing
-    assert 'data-ad-slot="8127251383"' in landing
-    assert 'data-ad-slot="4483519845"' in app
-    assert "Production advertising is not currently active" not in policy
-    assert "Google AdSense" in policy
-    assert "Google-certified consent management platform" in policy
-    assert "Timeline file contents" in policy
+    assert "no Google Analytics code" in policy
+    assert "no advertising code" in policy

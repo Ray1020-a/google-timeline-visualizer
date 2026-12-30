@@ -2,7 +2,7 @@
 
 [Bahasa Indonesia](privacy-web.id.md) · [Bahasa Melayu](privacy-web.ms.md)
 
-**Effective date:** December 25, 2026
+**Effective date:** December 30, 2026
 
 **Developer:** MahlerLab
 
@@ -26,19 +26,10 @@ The public site is hosted with GitHub Pages and served through Cloudflare. Norma
 web requests expose standard network information such as the IP address, user
 agent, requested page, and request timing to those hosting providers.
 
-The hosted site uses Cloudflare Web Analytics and Google Analytics 4 to measure
-aggregate site traffic and workflow events. Google Analytics 4 is configured
-with Google Signals and ad personalization signals disabled, a dedicated cookie
-prefix (`tlv`), and query strings stripped from reported page URLs and
-referrers. The web app also sends workflow events that contain no Timeline data
-or personal details, linked to a random browser identifier stored in the `tlv`
-cookie (such as workflow step transitions, button clicks, coarse file-size
-buckets, selected export dimensions, and enumerated compatibility or error
-codes). Timeline file names, file contents, route coordinates, selected dates,
-titles, video frames, raw error messages, and generated media are never sent to
-analytics. You can opt out by restricting cookies in your browser settings or
-using the
-[Google Analytics Opt-out Browser Add-on](https://tools.google.com/dlpage/gaoptout).
+Cloudflare Web Analytics may measure aggregate site traffic. The web app contains
+no Google Analytics code, sets no analytics cookies, and sends no workflow events.
+Timeline file contents, route coordinates, selected dates, titles, and generated
+media are never sent to analytics.
 
 ## Map requests
 
@@ -61,29 +52,9 @@ developer's behalf, truncates IP addresses when requests arrive, and stores the
 resulting request logs in the United States for 30 days. CARTO may also process
 this information under its privacy notice and data-processing agreement.
 
-## Advertising status and consent
+## Advertising
 
-The web landing page and web app display manual Google AdSense advertisements in
-clearly labeled advertisement slots. Auto ads are not enabled.
-
-The site uses a Google-certified consent management platform (CMP) where
-required, including for visitors in the EEA, UK, and Switzerland. The consent
-message explains advertising cookies or local storage, personalized and
-non-personalized advertising choices, and how to withdraw or change a choice.
-Declining advertising consent does not prevent use of the video creation
-workflow.
-
-When advertising is served, Google and its advertising partners may receive
-normal web request information such as an IP address, user agent, page URL, and
-consent signals. They may use cookies or local storage for advertising,
-frequency limits, fraud prevention, and measurement according to the user's
-consent and applicable law. The application never adds Timeline file contents,
-route coordinates, selected dates, titles, video frames, or generated media to
-advertising requests.
-
-Users can review or change personalized advertising choices through
-[Google's My Ad Center](https://myadcenter.google.com/) and through the consent
-controls displayed on the site.
+The web app contains no advertising code and shows no advertisements.
 
 ## Browser storage
 
@@ -116,5 +87,3 @@ The browser may cache network responses according to the provider's HTTP headers
 - [CARTO Privacy Notice](https://carto.com/privacy/)
 - [CARTO Basemap Terms](https://carto.com/legal/basemap-terms/)
 - [OpenStreetMap Privacy Policy](https://osmfoundation.org/wiki/Privacy_Policy)
-- [Google Advertising Policies and Terms](https://policies.google.com/technologies/ads)
-- [Google Privacy Policy](https://policies.google.com/privacy)
