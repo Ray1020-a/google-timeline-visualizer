@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseTimelineJson, selectDateRange } from '../timeline';
 import type { GeoPoint } from '../types';
-import { buildCamera, buildJourney, chronological, distanceAt, INTRO_SECONDS, pointAt, VIDEO_LENGTHS } from './journey';
+import { buildCamera, buildJourney, chronological, distanceAt, INTRO_SECONDS, pointAt, steady, VIDEO_LENGTHS } from './journey';
 import { resolvePeriod } from './period';
 import { PlaceIndex } from './places';
 
@@ -104,6 +104,93 @@ describe('stops along a trip', () => {
       const shown = new Set(named(journey));
       expect(journey.countries.flatMap((country) => country.places).filter((name) => !shown.has(name))).toEqual([]);
     }
+  });
+});
+
+describe('recorded visits', () => {
+  type Call = [name: string, latitude: number, longitude: number, hours: number];
+  const HOME: Call = ['台北', 25.0143, 121.55, 10];
+  const TAOYUAN: Call = ['桃園', 24.9937, 121.301, 4];
+  const EDGE = [24.67, 121.38] as const;
+  const iso = (time: number) => new Date(time).toISOString();
+  const spot = (latitude: number, longitude: number) => `${latitude.toFixed(6)}°, ${longitude.toFixed(6)}°`;
+  /** What a phone exports: visits, moves, and path fixes laid over both. `stray` adds fixes in the hills. */
+  function exported(calls: Call[], stray: boolean, start = Date.UTC(2026, 2, 1)): GeoPoint[] {
+    const segments: unknown[] = [];
+    let clock = start;
+    calls.forEach(([, latitude, longitude, hours], i) => {
+      const end = clock + hours * 3_600_000;
+      segments.push({ startTime: iso(clock), endTime: iso(end), visit: { topCandidate: { placeLocation: { latLng: spot(latitude, longitude) } } } });
+      const path = [];
+      if (stray) path.push({ time: iso(clock + 30 * 60_000), point: spot(...EDGE) }, { time: iso(clock + 65 * 60_000), point: spot(EDGE[0] + 0.001, EDGE[1]) });
+      clock = end;
+      const next = calls[i + 1];
+      if (next) {
+        const [, a, b] = next;
+        for (let s = 1; s < 10; s += 1) path.push({ time: iso(clock + s * 6 * 60_000), point: spot(latitude + ((a - latitude) * s) / 10, longitude + ((b - longitude) * s) / 10) });
+        // A tower in the hills answers for a minute on the way.
+        if (stray) path.push({ time: iso(clock + 33 * 60_000), point: spot(...EDGE) });
+        path.sort((x, y) => x.time.localeCompare(y.time));
+        clock += 3_600_000;
+      }
+      if (path.length) segments.push({ startTime: path[0].time, endTime: path.at(-1)!.time, timelinePath: path });
+    });
+    return parseTimelineJson({ semanticSegments: segments });
+  }
+  const resting = (journey: typeof year) => journey.knots.flatMap((knot, i) => {
+    if (i === 0 || knot.at !== journey.knots[i - 1].at) return [];
+    const p = pointAt(journey, knot.at);
+    return [{ latitude: (Math.atan(Math.sinh(Math.PI * (1 - 2 * p.y))) * 180) / Math.PI, longitude: p.x * 360 - 180 }];
+  });
+  const near = (p: { latitude: number; longitude: number }, latitude: number, longitude: number) => Math.hypot(p.latitude - latitude, p.longitude - longitude) < 0.02;
+
+  it.each([false, true])('rests in the town itself, never in the hills at its edge (stray fixes: %s)', (stray) => {
+    const journey = buildJourney(exported([HOME, TAOYUAN, HOME, TAOYUAN, HOME], stray), find);
+    const at = resting(journey);
+    expect(at).toHaveLength(4);
+    for (const p of at) expect(near(p, HOME[1], HOME[2]) || near(p, TAOYUAN[1], TAOYUAN[2])).toBe(true);
+    // The line does not even pass there.
+    for (const p of journey.path) expect((Math.atan(Math.sinh(Math.PI * (1 - 2 * p.y))) * 180) / Math.PI).toBeGreaterThan(24.95);
+  });
+  it('still rests at the long visit when a county was first touched by a short halt', () => {
+    const days: Call[] = [HOME, ['桃園', EDGE[0], EDGE[1], 0.2], HOME];
+    for (let i = 0; i < 30; i += 1) days.push(['台北', 25.05 + (i % 3) * 0.02, 121.52, 8], HOME);
+    days.push(TAOYUAN, HOME);
+    const at = resting(buildJourney(exported(days, false), find));
+    expect(at.some((p) => near(p, TAOYUAN[1], TAOYUAN[2]))).toBe(true);
+  });
+  it('drops a stray fix in the middle of a drive but keeps a fast train', () => {
+    const clean = buildJourney(exported([HOME, ROAD[2] as Call, HOME], false), find);
+    const drifting = buildJourney(exported([HOME, ROAD[2] as Call, HOME], true), find);
+    expect(drifting.distanceKm).toBeCloseTo(clean.distanceKm, 0);
+    const train = [0, 1, 2, 3, 4, 5].map((i) => ({ instant: new Date(Date.UTC(2026, 0, 1, 0, i * 10)), latitude: 25 - i * 0.42, longitude: 121.3 - i * 0.2 }));
+    expect(steady(train)).toEqual(train);
+  });
+  it('does not name a county the line only crosses', () => {
+    const journey = buildJourney(exported([HOME, ['新竹', 24.8039, 120.9647, 5]], false), find);
+    expect(named(journey)).toEqual(['台北', '新竹']);
+  });
+  it('ends at the last record, however ordinary that trip was', () => {
+    const days: Call[] = [];
+    for (let i = 0; i < 60; i += 1) days.push(HOME, ['台北', 25.05 + (i % 3) * 0.02, 121.52, 8]);
+    days.splice(40, 0, ...ROAD.map((stop) => [...stop] as Call));
+    for (const seconds of [undefined, ...VIDEO_LENGTHS]) {
+      const points = exported(days, true);
+      const last = resting(buildJourney(points, find, seconds)).at(-1)!;
+      expect(near(last, days.at(-1)![1], days.at(-1)![2])).toBe(true);
+    }
+    const points = commuter();
+    points.push({ instant: new Date(Date.UTC(2027, 0, 1, 2)), latitude: 25.06, longitude: 121.6 });
+    expect(near(resting(buildJourney(points, find)).at(-1)!, 25.06, 121.6)).toBe(true);
+  });
+  it('still stops abroad where Google recorded no visit', () => {
+    const points = [...exported([HOME, TAOYUAN], true), ...[['曼谷', 13.7563, 100.5018], ['巴黎', 48.8566, 2.3522]].map(([, latitude, longitude], i) => ({ instant: new Date(Date.UTC(2026, 2, 4 + i * 2)), latitude: Number(latitude), longitude: Number(longitude) })), ...exported([HOME], false, Date.UTC(2026, 2, 9))];
+    expect(rests(buildJourney(points, find))).toEqual(['桃園', '曼谷', '巴黎', '台北']);
+  });
+  it('puts a file without time zones in order when its last block is not its last day', () => {
+    const points = exported([HOME, TAOYUAN, HOME, ROAD[2] as Call, HOME, ROAD[5] as Call], false).map((point) => ({ ...point, timeZoneMissing: true }));
+    const half = Math.floor(points.length / 2);
+    expect(rests(buildJourney([...points.slice(half), ...points.slice(0, half)], find)).at(-1)).toBe('高雄');
   });
 });
 

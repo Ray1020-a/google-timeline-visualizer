@@ -13,6 +13,12 @@ const travelSeconds = (seconds: number): number => seconds - FINALE_SECONDS - IN
 
 const MINUTE = 60_000;
 const FEWEST_LEGS = 12;
+/** Without a recorded visit, a stop must be this far from every visit, or this long. */
+const UNRECORDED_KM = 60;
+const UNRECORDED_MINUTES = 40;
+/** At most this many stray fixes in a row, reached faster than any road or a slow train allows. */
+const STRAY_FIXES = 3;
+const ROAD_KMH = 160;
 /** Up to this many moves everything is shown. Beyond it, only real destinations may add more. */
 const EASY_LEGS = 18;
 const FASTEST_LEG_SECONDS = 0.45;
@@ -65,7 +71,7 @@ const dateKey = (point: GeoPoint): string => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
-interface Stay { /** The point where the most time was spent. */ at: number; minutes: number }
+interface Stay { /** The point where the most time was spent. */ at: number; minutes: number; /** Fixes that agree on it. */ fixes: number }
 
 /** Hours between two neighbouring fixes that the trip itself does not explain. */
 function unexplainedHours(a: GeoPoint, b: GeoPoint): number {
@@ -101,8 +107,8 @@ function stayRadius(points: GeoPoint[]): number {
   return Math.max(0.1, Math.min(STAY_KM, Math.max((north - south) * 111, (east - west) * 100) / 20));
 }
 
-/** Every place the traveller spent time in, in order. The film stops at these and the closing list names them. */
-export function findStays(points: GeoPoint[]): Stay[] {
+/** Places the fixes alone suggest, for exports or stretches of time without recorded visits. */
+function restingStays(points: GeoPoint[]): Stay[] {
   const radius = stayRadius(points);
   const stays: Stay[] = [];
   let i = 0;
@@ -125,10 +131,78 @@ export function findStays(points: GeoPoint[]): Stay[] {
       for (let k = previous.at; k <= at; k += 1) strayed = Math.max(strayed, haversineKm(points[previous.at], points[k]));
       if (strayed < radius * 2) { previous.minutes += minutes; i = end + 1; continue; }
     }
-    stays.push({ at, minutes });
+    stays.push({ at, minutes, fixes: end - i + 1 });
     i = end + 1;
   }
   return stays;
+}
+
+/** Every place the traveller spent time in, in order. The film stops at these and the closing list names them. */
+export function findStays(points: GeoPoint[]): Stay[] {
+  const guessed = restingStays(points);
+  const recorded = points.flatMap((point, at) => (point.visitMinutes === undefined ? [] : [{ at, minutes: Math.max(VISIT_MINUTES, point.visitMinutes), fixes: 1 }]));
+  if (recorded.length === 0) return guessed;
+  // The export says where its owner was. Fixes only add places far from any visit, such as a city abroad
+  // that Google never recognised, or a long rest that several fixes agree on.
+  const radius = stayRadius(points);
+  const added = guessed.filter((stay) => {
+    const nearest = recorded.reduce((least, visit) => Math.min(least, haversineKm(points[visit.at], points[stay.at])), Infinity);
+    return nearest > UNRECORDED_KM || (nearest > radius && stay.fixes >= 3 && stay.minutes >= UNRECORDED_MINUTES);
+  });
+  const stays: Stay[] = [];
+  for (const stay of [...recorded, ...added].sort((a, b) => a.at - b.at)) {
+    const previous = stays.at(-1);
+    let strayed = 0;
+    if (previous) for (let k = previous.at; k <= stay.at; k += 1) strayed = Math.max(strayed, haversineKm(points[previous.at], points[k]));
+    // The shop next door is the same stop.
+    if (previous && strayed < radius) {
+      if (stay.minutes > previous.minutes) previous.at = stay.at;
+      previous.minutes += stay.minutes;
+    } else stays.push({ ...stay });
+  }
+  return stays;
+}
+
+/**
+ * Takes out fixes that cannot be true: those that wander off while the export says its owner was at a
+ * visit, and short detours at a speed no road allows. Fast trains are safe: they do not double back.
+ */
+export function steady(points: GeoPoint[]): GeoPoint[] {
+  let until = -Infinity;
+  const still = points.filter((point) => {
+    const time = point.instant.getTime();
+    if (point.visitMinutes === undefined) return time >= until;
+    until = Math.max(until, time + point.visitMinutes * MINUTE);
+    return true;
+  });
+  const kept: GeoPoint[] = [];
+  const speed = (a: GeoPoint, b: GeoPoint): number => haversineKm(a, b) / Math.max(1 / 3600, (b.instant.getTime() - a.instant.getTime()) / (60 * MINUTE));
+  /** The detour saved per fix by leaving out from..to, or 0 when the detour could be real. */
+  const saving = (before: GeoPoint, from: number, to: number): number => {
+    const [first, last, after] = [still[from], still[to], still[to + 1]];
+    const out = haversineKm(before, first);
+    const back = haversineKm(last, after);
+    const direct = haversineKm(before, after);
+    if (Math.min(out, back) <= 2 || Math.max(out, back) >= LONG_HOP_KM || out + back <= direct * 1.8) return 0;
+    return Math.max(speed(before, first), speed(last, after)) > ROAD_KMH ? (out + back - direct) / (to - from + 1) : 0;
+  };
+  const bestRun = (before: GeoPoint, from: number): { end: number; saved: number } => {
+    let best = { end: -1, saved: 0 };
+    for (let k = from; k < Math.min(from + STRAY_FIXES, still.length - 1) && still[k].visitMinutes === undefined; k += 1) {
+      const saved = saving(before, from, k);
+      if (saved > best.saved) best = { end: k, saved };
+    }
+    return best;
+  };
+  for (let i = 0; i < still.length; i += 1) {
+    const before = kept.at(-1);
+    const run = before ? bestRun(before, i) : { end: -1, saved: 0 };
+    // The fixes just before a stray one also look like a detour. Leave out the ones that explain it best.
+    let later = 0;
+    for (let k = i + 1; run.end >= 0 && k <= i + STRAY_FIXES && k < still.length; k += 1) later = Math.max(later, bestRun(still[k - 1], k).saved);
+    if (run.end >= 0 && run.saved >= later) i = run.end; else kept.push(still[i]);
+  }
+  return kept;
 }
 
 /** Places where the traveller stayed, or where the period began or ended, in the order first reached. */
@@ -205,10 +279,11 @@ function groupCountries(visits: PlaceVisit[]): CountryRecap[] {
 
 /** One move from each stay to the next, plus whatever came before the first and after the last. */
 function splitLegs(points: GeoPoint[], distances: number[], stays: Stay[]): Leg[] {
-  const marks = [{ at: 0, minutes: 0 }, ...stays.filter((stay) => stay.at > 0)];
-  // A last stroll around the final stop is not another trip.
+  const marks = [{ at: 0, minutes: 0 }, ...stays.filter((stay) => stay.at > 0).map(({ at, minutes }) => ({ at, minutes }))];
+  // A last stroll around the final stop is not another trip, but the line still ends at the last record.
   const lastStay = marks.length > 1 ? marks.at(-1)! : null;
   if (!lastStay || haversineKm(points[lastStay.at], points.at(-1)!) >= stayRadius(points)) marks.push({ at: points.length - 1, minutes: 0 });
+  else lastStay.at = points.length - 1;
   return marks.slice(1)
     .map((mark, i) => ({ from: marks[i].at, to: mark.at, km: distances[mark.at] - distances[marks[i].at], weight: 0, stayAfter: mark.minutes }))
     .filter((leg) => leg.km > 0.05);
@@ -265,11 +340,14 @@ function chooseLegs(points: GeoPoint[], distances: number[], stays: Stay[], find
   const spots = [0];
   const newPlace = new Set<Leg>();
   const newSpot = new Set<Leg>();
+  // A short halt at the edge of a county is not the arrival people remember.
+  const longestIn = new Map<string, number>();
+  for (const leg of legs) longestIn.set(nameOf(leg.to), Math.max(longestIn.get(nameOf(leg.to)) ?? 0, leg.stayAfter));
   for (const leg of legs) {
     const key = nameOf(leg.to);
     if (key && key.slice(0, 2) !== home && key !== nameOf(leg.from)) { abroad.add(leg); leg.weight += 2; }
     else if (key && key !== nameOf(leg.from) && key !== nameOf(base) && apart(base, leg.to) > 25) { outing.add(leg); leg.weight += 1; }
-    if (key && !names.has(key)) { names.add(key); newPlace.add(leg); leg.weight += 4; }
+    if (key && !names.has(key) && leg.stayAfter >= Math.min(60, longestIn.get(key)! / 4)) { names.add(key); newPlace.add(leg); leg.weight += 4; }
     if (spots.every((spot) => apart(spot, leg.to) > NEW_SPOT_KM)) {
       spots.push(leg.to);
       if (!newPlace.has(leg)) { newSpot.add(leg); leg.weight += 2; }
@@ -281,6 +359,8 @@ function chooseLegs(points: GeoPoint[], distances: number[], stays: Stay[], find
   // New places come first and, if even those do not fit, the ones stayed in longest.
   const rank = (leg: Leg): number => (newPlace.has(leg) ? (abroad.has(leg) ? 2e9 : 1e9) + leg.stayAfter : abroad.has(leg) ? 5e8 + leg.stayAfter : outing.has(leg) ? 1e8 + leg.stayAfter : newSpot.has(leg) ? 1e6 + leg.weight : leg.weight);
   const chosen = new Set([...legs].sort((a, b) => rank(b) - rank(a)).slice(0, most));
+  // The film ends where the record ends.
+  chosen.add(legs.at(-1)!);
 
   // Never cut straight from one city to another. Put back the trip that joins them, stops included.
   const result: Leg[] = [];
@@ -428,12 +508,20 @@ export function chronological(input: GeoPoint[]): GeoPoint[] {
   const sorted = [...input].sort((a, b) => a.instant.getTime() - b.instant.getTime());
   if (!input.some((point) => point.timeZoneMissing)) return sorted;
   const length = (points: GeoPoint[]): number => points.reduce((sum, point, i) => (i > 0 ? sum + haversineKm(points[i - 1], point) : 0), 0);
+  // Crossing time zones turns a clock back by a day at most. Anything more is a file out of order.
+  const latest = sorted.at(-1)!.instant.getTime();
+  let high = -Infinity;
+  for (const point of input) {
+    if (high - point.instant.getTime() > 26 * 60 * MINUTE) return sorted;
+    high = Math.max(high, point.instant.getTime());
+  }
+  if (latest - input.at(-1)!.instant.getTime() > 26 * 60 * MINUTE) return sorted;
   return length(input) < length(sorted) ? input : sorted;
 }
 
 /** `fixedSeconds` sets the film's length. Left out, the film is as long as the places need. */
 export function buildJourney(input: GeoPoint[], find: Finder, fixedSeconds?: VideoLength): Journey {
-  const ordered = chronological(input);
+  const ordered = steady(chronological(input));
   const points = ordered.filter((p, i) => i === 0 || p.latitude !== ordered[i - 1].latitude
     || p.longitude !== ordered[i - 1].longitude || p.instant.getTime() !== ordered[i - 1].instant.getTime());
   if (points.length === 0) throw new Error('empty-journey');
@@ -455,8 +543,6 @@ export function buildJourney(input: GeoPoint[], find: Finder, fixedSeconds?: Vid
   const shares: { leg: Leg; seconds: number }[] = legs.map((leg) => ({ leg, seconds: floor + (spare * leg.weight) / totalWeight }));
   let clock = INTRO_SECONDS;
   const length: number[] = [];
-  /** Path indexes reached by air, where the ground below is not a place anyone visited. */
-  const air = new Set<number>();
   const push = (point: WorldPoint): void => {
     const previous = path.at(-1);
     length.push(previous ? length.at(-1)! + Math.hypot(point.x - previous.x, point.y - previous.y) : 0);
@@ -498,7 +584,7 @@ export function buildJourney(input: GeoPoint[], find: Finder, fixedSeconds?: Vid
     if (path.length === 0) push(line[0]);
     if (knots.length === 0) knots.push({ time: clock, at: 0, stop: true });
     pieces.forEach((_, p) => {
-      for (const point of smooth[p].slice(1)) { push(point); if (pieces[p].km) air.add(path.length - 1); }
+      for (const point of smooth[p].slice(1)) push(point);
       clock += (moving * costs[p]) / costTotal;
       const at = length.at(-1)!;
       if (at > knots.at(-1)!.at && clock > knots.at(-1)!.time) knots.push({ time: clock, at, stop: false });
@@ -551,7 +637,7 @@ export function buildJourney(input: GeoPoint[], find: Finder, fixedSeconds?: Vid
   }
   flush();
 
-  const captions = buildCaptions(journey, air, find, finaleStart);
+  const captions = buildCaptions(journey, find, finaleStart);
   const stops: Journey['stops'] = [];
   const addStop = (at: number, time: number): void => {
     const p = pointAt(journey, at);
@@ -572,6 +658,9 @@ export function buildJourney(input: GeoPoint[], find: Finder, fixedSeconds?: Vid
 
 const CAPTION_STEP = 1 / 30;
 const MIN_CAPTION_SECONDS = 0.42;
+/** A name comes up just before the marker arrives and lingers a moment as it leaves. */
+const ARRIVING_SECONDS = 0.35;
+const LEAVING_SECONDS = 0.2;
 
 function latitudeOf(y: number): number {
   return (Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180) / Math.PI;
@@ -581,15 +670,21 @@ function longitudeOf(x: number): number {
   return (((x * 360) % 360) + 360) % 360 - 180;
 }
 
-/** Names what is under the marker, and names the destination while crossing between places. */
-function buildCaptions(journey: Pick<Journey, 'path' | 'length' | 'knots' | 'slopes'>, air: Set<number>, find: Finder, finaleStart: number): Caption[] {
+/** Names where the marker rests, and where it is heading in between. Land merely crossed is not named. */
+function buildCaptions(journey: Pick<Journey, 'path' | 'length' | 'knots' | 'slopes'>, find: Finder, finaleStart: number): Caption[] {
+  const rests = [{ from: 0, to: journey.knots[0].time, at: 0 }];
+  journey.knots.forEach((knot, i) => { if (i > 0 && knot.at === journey.knots[i - 1].at) rests.push({ from: journey.knots[i - 1].time, to: knot.time, at: knot.at }); });
+  const places = rests.map((rest) => { const p = pointAt(journey, rest.at); return find(latitudeOf(p.y), longitudeOf(p.x)); });
   const samples: { time: number; place: Place | null }[] = [];
+  let current = 0;
   for (let time = 0; time <= finaleStart + 1e-6; time += CAPTION_STEP) {
-    const at = distanceAt(journey, time);
-    const p = pointAt(journey, at);
-    // Resting between two flights is being there, not flying.
-    const flying = air.has(p.index + 1) && at - journey.length[p.index] > 1e-9 && journey.length[p.index + 1] - at > 1e-9;
-    samples.push({ time, place: flying ? null : find(latitudeOf(p.y), longitudeOf(p.x)) });
+    while (current + 1 < rests.length && rests[current + 1].from <= time) current += 1;
+    const next = rests[current + 1];
+    const left = time - rests[current].to;
+    const ahead = next ? next.from - time : Infinity;
+    const same = next && places[current]?.name === places[current + 1]?.name && places[current]?.country === places[current + 1]?.country;
+    const arriving = ahead < ARRIVING_SECONDS && ahead < left;
+    samples.push({ time, place: same || left <= LEAVING_SECONDS && !arriving ? places[current] : arriving ? places[current + 1] : null });
   }
   const runs: { from: number; to: number; place: Place | null }[] = [];
   for (const { time, place } of samples) {

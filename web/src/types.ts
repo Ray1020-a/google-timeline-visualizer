@@ -5,6 +5,8 @@ export interface GeoPoint {
   longitude: number;
   recordedDate?: string;
   timeZoneMissing?: boolean;
+  /** Set where the export itself records a visit: how long it lasted from this instant. */
+  visitMinutes?: number;
 }
 
 export interface MonthOption {

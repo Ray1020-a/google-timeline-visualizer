@@ -196,8 +196,12 @@ export function parseTimelineSegment(rawSegment: unknown): ParsedTimelineSegment
   }
 
   if (isObject(rawSegment.visit) && isObject(rawSegment.visit.topCandidate)) {
-    semanticPointAdded = addPoint(segmentPoints, startTime, rawSegment.visit.topCandidate.placeLocation)
-      || semanticPointAdded;
+    if (addPoint(segmentPoints, startTime, rawSegment.visit.topCandidate.placeLocation)) {
+      semanticPointAdded = true;
+      const visit = segmentPoints.at(-1)!;
+      const end = parseInstant(endTime);
+      visit.visitMinutes = end ? Math.max(0, (end.instant.getTime() - visit.instant.getTime()) / 60_000) : 0;
+    }
   }
 
   if (Array.isArray(rawSegment.timelinePath)) {
@@ -279,7 +283,8 @@ export function reconcileTimelineSegments(
   const unique = new Map<string, GeoPoint>();
   for (const point of points) {
     const key = `${point.instant.getTime()}:${point.latitude}:${point.longitude}`;
-    unique.set(key, point);
+    // A path fix at the same spot and moment must not erase the visit.
+    if (point.visitMinutes !== undefined || unique.get(key)?.visitMinutes === undefined) unique.set(key, point);
   }
   const deduplicated = [...unique.values()];
   const normalized = preserveRecordedOrder || deduplicated.some((point) => point.timeZoneMissing)
