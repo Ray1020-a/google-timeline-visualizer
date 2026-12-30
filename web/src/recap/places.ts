@@ -9,7 +9,7 @@ export interface PlaceData {
 }
 export interface Place { name: string; country: string }
 
-const COUNTRY_OVERRIDES: Record<string, string> = { TW: '台灣', HK: '香港', MO: '澳門' };
+const COUNTRY_OVERRIDES: Record<string, string> = { TW: '台灣', CN: '中共國', HK: '香港', MO: '澳門' };
 const countryNames = new Intl.DisplayNames(['zh-TW'], { type: 'region' });
 export function countryName(code: string): string {
   return COUNTRY_OVERRIDES[code] ?? countryNames.of(code) ?? code;

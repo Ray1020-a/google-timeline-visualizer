@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="description" content="把 Google 時間軸變成 30 秒的回顧影片。檔案只在你的瀏覽器裡處理。" />
+    <meta name="description" content="把 Google 時間軸變成 30 到 90 秒的回顧影片。檔案只在你的瀏覽器裡處理。" />
     <title>時間軸回顧影片</title>
     <link rel="icon" href="../icon.svg" />
     <script type="module" src="/src/recap/main.ts"></script>
@@ -12,7 +12,7 @@
     <main>
       <section class="controls">
         <h1>時間軸回顧影片</h1>
-        <p class="lead">選一段時間，做成 30 秒的影片。</p>
+        <p class="lead">選一段時間，做成 30 到 90 秒的影片。</p>
 
         <div class="step">
           <h2>時間軸檔案</h2>
@@ -50,6 +50,7 @@
           <h2>細節</h2>
           <div class="period">
             <label class="wide">片頭標題<input type="text" id="title" maxlength="24" /></label>
+            <label>影片長度<select id="length"><option value="auto">自動（依地點數量）</option></select></label>
             <label>配樂<select id="music"></select></label>
             <label>畫面比例<select id="aspect"><option value="portrait">直式 9:16</option><option value="square">方形 1:1</option><option value="landscape">橫式 16:9</option></select></label>
             <label>畫質<select id="quality"><option value="1080-30">1080p</option><option value="1080-60">1080p 60 fps（更順，較慢）</option><option value="720-30">720p（較快）</option></select></label>

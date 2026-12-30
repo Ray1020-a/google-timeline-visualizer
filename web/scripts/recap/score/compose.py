@@ -1,8 +1,11 @@
-"""Soundtracks for the 30 second recap, following YC815/real-sample-score: recorded samples only
+"""Soundtracks for recaps of 30 to 90 seconds, following YC815/real-sample-score: recorded samples only
 (no oscillators or noise), an emotion curve first, and no trailer risers.
 
   python scan.py map.json
-  python compose.py map.json <freesound-mp3-dir> <out-dir> [track]
+  python compose.py map.json <freesound-mp3-dir> <out-dir> [track or track-seconds ...]
+
+Each piece is written once, as its 30 second form. Longer films return to its middle section, with the
+melody handed to another instrument each time and the level still climbing to the same arrival.
 """
 import json, sys
 from concurrent.futures import ProcessPoolExecutor
@@ -11,9 +14,13 @@ import numpy as np, soundfile as sf, pyloudnorm as pyln
 from scipy import signal
 from scipy.ndimage import maximum_filter1d, uniform_filter1d
 
-SR, DUR = 48000, 30.0
-N = int(SR * DUR)
-GO, PULL, LIST = 2.5, 23.0, 24.6            # the film's cues
+SR, LENGTHS = 48000, (30, 45, 60, 75, 90)
+DUR, N = 30.0, SR * 30
+GO, TAIL = 2.5, 5.4                         # title card, places list
+LIST = DUR - TAIL                           # in the written form's own time; see Song
+# The bars worth returning to: they end on a chord that leads back to where they start.
+MIDDLE = dict(morning=(2, 8), nightdrive=(1, 7), postcard=(0, 8), arcade=(1, 8), horizon=(0, 6))
+OTHER = dict(piano="flute", flute="piano", clar="flutest", flutest="clar", guitar="flute", horn="strings")
 AIR = "/Library/Audio/Impulse Responses/Apple/"
 MAP, FSDIR = {}, Path(".")
 
@@ -27,10 +34,26 @@ def lead(x, db=-34):
 
 class Song:
     def __init__(s, name, bars, beats, seed):
-        s.name, s.bar, s.beat = name, (LIST - GO) / bars, (LIST - GO) / bars / beats
+        global LIST
+        lo, hi = MIDDLE[name]; room = DUR - TAIL - GO; natural = (30 - TAIL - GO) / bars
+        # Whole returns first, then the end of the section, keeping the tempo as close as possible to the original.
+        options = [e for e in range(0, 60) if e == 0 or e % (hi - lo) != 1]
+        extra = min(options, key=lambda e: abs(np.log(room / (bars + e) / natural)))
+        whole, part = divmod(extra, hi - lo)
+        s.form = [(b, 0) for b in range(hi)] + ([(b, 1) for b in range(hi - part, hi)] if part else [])
+        for k in range(whole): s.form += [(b, k + 1 + bool(part)) for b in range(lo, hi)]
+        s.form += [(b, 0) for b in range(hi, bars)]; s.passes = whole + bool(part)
+        s.name, s.bar, s.beat = name, room / (bars + extra), room / (bars + extra) / beats
+        s.tempo, LIST = s.bar / natural, GO + bars * s.bar
         s.bus = {k: np.zeros((N, 2)) for k in ("low", "keys", "lead", "pad", "perc")}
         s.rng, s.cache, s.used, s.offs, s.shifts, s.last, s.rises = np.random.default_rng(seed), {}, set(), [], [], {}, []
     def t(s, bar, beat=0.0): return GO + bar * s.bar + beat * s.beat
+    def spread(s, t):
+        """Every moment in the film at which something written at time t is played: (time, pass, level)."""
+        if t < GO - .03: return [(t, 0, 1.)]
+        if t >= LIST - 1e-6: return [(t - LIST + DUR - TAIL, 0, 1.)]
+        b = int((t - GO) / s.bar + 1e-6); off = t - GO - b * s.bar; n = len(s.form)
+        return [(GO + i * s.bar + off, p, 1. if not s.passes else .82 + .16 * i / n) for i, (src, p) in enumerate(s.form) if src == b]
     def put(s, bus, x, t, g, pan):
         i = int(t * SR)
         if i < 0: x, i = x[-i:], 0
@@ -42,7 +65,11 @@ class Song:
         # A cue is heard when the sound has risen, not where its file begins, so start it that much sooner.
         if not exact: return 0.0
         e = uniform_filter1d(x[:int(.25 * SR)] ** 2, 96); d = int(np.argmax(e > e.max() * .25)) / SR; s.rises.append(d); return min(d, .05)
-    def note(s, inst, m, t, dur, g=.5, bus="keys", pan=0., att=.002, rel=.12, exact=False, bright=None):
+    def note(s, inst, m, t, dur, g=.5, bus="keys", pan=0., att=.002, rel=.12, exact=False, bright=None, tune=False):
+        for at, p, lift in s.spread(t):
+            swap = tune and p % 2 == 1 and OTHER.get(inst) in MAP
+            s.sound(OTHER[inst] if swap else inst, m, at, dur, g * lift * (.85 if swap else 1), bus, pan, max(att, .05) if swap and OTHER[inst] in ("flute", "strings") else att, rel, exact, bright)
+    def sound(s, inst, m, t, dur, g, bus, pan, att, rel, exact, bright):
         es = MAP[inst]; near = sorted(es, key=lambda e: abs(e["midi"] - m) + (0 if e["dur"] > dur * .7 else 1.5))
         d0 = abs(near[0]["midi"] - m); pool = [e for e in near[:6] if abs(e["midi"] - m) < d0 + 1.2][:3]
         k = s.last.get(inst, -1) + 1; s.last[inst] = k; e = pool[k % len(pool)]; key = e["file"], e["start"]
@@ -52,7 +79,9 @@ class Song:
         na, nr = max(2, int(att * SR)), min(int(rel * SR), n - 2); x[:na] *= np.linspace(0, 1, na); x[-nr:] *= np.linspace(1, 0, nr) ** 1.6
         if bright: x = flt(x, "lowpass", bright)
         s.used.add(inst); s.put(bus, x, max(0, t + s.human(exact) - s.early(x, exact)), g * (1 + s.rng.uniform(-.12, .12)), pan)
-    def hit(s, i, t, g=.5, pan=0., rate=1., cut=1.2, hp=None, lp=None, exact=False, at=None, bus="perc"):
+    def hit(s, i, t, g=.5, *a, **k):
+        for at, _, lift in s.spread(t): s.strike(i, at, g * lift, *a, **k)
+    def strike(s, i, t, g=.5, pan=0., rate=1., cut=1.2, hp=None, lp=None, exact=False, at=None, bus="perc"):
         key = i, at
         if key not in s.cache:
             x = load(str(FSDIR / f"{i}.mp3"))
@@ -64,12 +93,13 @@ class Song:
         if lp: x = flt(x, "lowpass", lp)
         s.used.add(f"freesound {i}"); s.put("perc", x, max(0, t + s.human(exact) - s.early(x, exact)), g * (1 + s.rng.uniform(-.15, .15)), pan)
     def bed(s, i, t0, t1, g, hp=300, lp=6000):
+        t1 += DUR - 30
         x = load(str(FSDIR / f"{i}.mp3")); n = int((t1 - t0) * SR); x = np.tile(x, n // len(x) + 1)[:n]; x = nrm(flt(flt(x, "highpass", hp), "lowpass", lp)); f = int(1.2 * SR)
         x[:f] *= np.linspace(0, 1, f); x[-f:] *= np.linspace(1, 0, f); s.used.add(f"freesound {i}"); s.put("perc", x, t0, g, 0.)
     def chord(s, inst, ms, t, dur, g, **k):
         for j, m in enumerate(ms): s.note(inst, m, t + j * k.get("roll", 0), dur, g / len(ms) ** .5, **{a: b for a, b in k.items() if a not in ("roll", "pan")}, pan=(j / max(1, len(ms) - 1) - .5) * k.get("pan", .5))
     def line(s, inst, seq, bar, g, tr=0, **k):
-        for beat, m, d in seq: s.note(inst, m + tr, s.t(bar, beat), d * s.beat, g, **k)
+        for beat, m, d in seq: s.note(inst, m + tr, s.t(bar, beat), d * s.beat, g, tune=True, **k)
 
 def mix(s, ir, wet, levels, out):
     x, sr = sf.read(AIR + ir, always_2d=True); x = signal.resample_poly(x, SR, sr, axis=0) if sr != SR else x
@@ -79,7 +109,7 @@ def mix(s, ir, wet, levels, out):
         b = b * levels.get(k, 1); b = flt(b, "highpass", 32 if k == "low" else 90); dry += b; send += b * {"low": .06, "perc": .45, "pad": .9, "keys": .7, "lead": 1}[k]
     m = dry + wet * np.stack([signal.fftconvolve(send[:, c], x[:, c])[:N] for c in (0, 1)], 1)
     meter = pyln.Meter(SR); ceil = 10 ** (-2.2 / 20)
-    e = np.ones(N); a = int(28.6 * SR); e[a:] = 10 ** (-np.linspace(0, 36, N - a) / 20); f = int(.05 * SR); e[-f:] *= np.linspace(1, 0, f)
+    e = np.ones(N); a = int((DUR - 1.4) * SR); e[a:] = 10 ** (-np.linspace(0, 36, N - a) / 20); f = int(.05 * SR); e[-f:] *= np.linspace(1, 0, f)
     for _ in range(6):
         m = m * 10 ** ((-14 - meter.integrated_loudness(m * e[:, None])) / 20); pk = maximum_filter1d(np.abs(m).max(1), 289); m = m * uniform_filter1d(np.minimum(1, ceil / (pk + 1e-9)), 289)[:, None]
     m = m * e[:, None]; sf.write(out, m, SR, subtype="PCM_24"); return m
@@ -209,16 +239,17 @@ def horizon():
 TRACKS = dict(morning=morning, nightdrive=nightdrive, postcard=postcard, arcade=arcade, horizon=horizon)
 
 def render(a):
-    global MAP, FSDIR
-    name, mp, fs, out = a; MAP = json.loads(Path(mp).read_text()); FSDIR = Path(fs)
-    s, ir, wet, lv = TRACKS[name](); m = mix(s, ir, wet, lv, f"{out}/{name}.wav")
+    global MAP, FSDIR, DUR, N, LIST
+    name, DUR, mp, fs, out = a; DUR = float(DUR); N, LIST = int(SR * DUR), DUR - TAIL; MAP = json.loads(Path(mp).read_text()); FSDIR = Path(fs)
+    s, ir, wet, lv = TRACKS[name](); m = mix(s, ir, wet, lv, f"{out}/{name}-{DUR:.0f}.wav")
     db = lambda x: 20 * np.log10(np.sqrt((x ** 2).mean()) + 1e-9)
-    half = [db(m[int(i * SR / 2):int((i + 1) * SR / 2)]) for i in range(60)]; tail = [db(m[int((28 + i / 10) * SR):int((28.1 + i / 10) * SR)]) for i in range(20)]
+    half = [db(m[int(i * SR / 2):int((i + 1) * SR / 2)]) for i in range(int(DUR * 2))]; tail = [db(m[int((DUR - 2 + i / 10) * SR):int((DUR - 1.9 + i / 10) * SR)]) for i in range(20)]
     tp = 20 * np.log10(np.abs(signal.resample_poly(m, 4, 1, axis=0)).max()); far = sorted(((round(st, 1), i, k) for i, k, st in s.shifts if abs(st) > 5), key=lambda z: -abs(z[0]))
-    return name, dict(sec=len(m) / SR, lufs=round(pyln.Meter(SR).integrated_loudness(m), 2), tp=round(float(tp), 2), peak_at=float(np.argmax(half) / 2), cue_rise_ms=[round(x * 1000) for x in s.rises], worst_tail_step=round(float(max(a - b for a, b in zip(tail[:-2], tail[1:-1]))), 1), human_ms=round(float(np.std(s.offs) * 1000), 1), far_shifts=far[:4], used=sorted(s.used), ir=ir, curve=[round(float(np.mean(half[i:i + 4]))) for i in range(0, 60, 4)])
+    return f"{name}-{DUR:.0f}", dict(sec=len(m) / SR, tempo=round(s.tempo, 3), bars=len(s.form), lufs=round(pyln.Meter(SR).integrated_loudness(m), 2), tp=round(float(tp), 2), peak_at=float(np.argmax(half) / 2), cue_rise_ms=[round(x * 1000) for x in s.rises], worst_tail_step=round(float(max(a - b for a, b in zip(tail[:-2], tail[1:-1]))), 1), human_ms=round(float(np.std(s.offs) * 1000), 1), far_shifts=far[:4], used=sorted(s.used), ir=ir, curve=[round(float(np.mean(half[i:i + 4]))) for i in range(0, int(DUR * 2), 4)])
 
 if __name__ == "__main__":
-    mp, fs, out = sys.argv[1:4]; Path(out).mkdir(parents=True, exist_ok=True); names = sys.argv[4:] or list(TRACKS); report = {}
+    mp, fs, out = sys.argv[1:4]; Path(out).mkdir(parents=True, exist_ok=True); report = {}
+    jobs = [(n, d) for n in TRACKS for d in LENGTHS if not sys.argv[4:] or n in sys.argv[4:] or f"{n}-{d}" in sys.argv[4:]]
     with ProcessPoolExecutor(5) as p:
-        for n, r in p.map(render, [(n, mp, fs, out) for n in names]): report[n] = r; print(n, json.dumps(r, ensure_ascii=False))
+        for n, r in p.map(render, [(n, d, mp, fs, out) for n, d in sorted(jobs, key=lambda j: -j[1])]): report[n] = r; print(n, json.dumps(r, ensure_ascii=False))
     Path(out, "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=1))

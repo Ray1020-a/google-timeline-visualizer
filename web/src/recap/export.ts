@@ -1,10 +1,10 @@
 import { ALL_FORMATS, BufferSource, CanvasSource, EncodedAudioPacketSource, EncodedPacketSink, Input, Mp4OutputFormat, Output, Quality, StreamTarget } from 'mediabunny';
 import { createMp4OutputSink } from '../mp4-sink';
 import type { Mp4ExportResult } from '../mp4-sink';
-import { buildVideoFormat, estimatedOutputBytes, MAX_OPFS_OUTPUT_BYTES, probeVideoFormat } from '../video-format';
+import { buildVideoFormat, estimatedOutputBytes, fitFormatToOutputLimit, MAX_OPFS_OUTPUT_BYTES, probeVideoFormat } from '../video-format';
 import type { VideoAspectRatio } from '../video-format';
 import { Basemap } from './basemap';
-import { buildCamera, VIDEO_SECONDS } from './journey';
+import { buildCamera } from './journey';
 import type { Journey } from './journey';
 import { renderFrame } from './render';
 import type { Texts } from './stage';
@@ -27,11 +27,11 @@ export interface RecapExport {
 
 export async function exportRecap(options: RecapExport): Promise<Mp4ExportResult> {
   const { journey, theme, texts, signal } = options;
-  const format = buildVideoFormat(options.aspect, options.shortEdge, options.frameRate);
+  const format = fitFormatToOutputLimit(buildVideoFormat(options.aspect, options.shortEdge, options.frameRate), journey.seconds, MAX_OPFS_OUTPUT_BYTES);
   const codec = await probeVideoFormat(format);
   if (!codec) throw new UnsupportedVideoError();
   const sink = await createMp4OutputSink({
-    maxBytes: MAX_OPFS_OUTPUT_BYTES, estimatedBytes: estimatedOutputBytes(format, VIDEO_SECONDS), signal,
+    maxBytes: MAX_OPFS_OUTPUT_BYTES, estimatedBytes: estimatedOutputBytes(format, journey.seconds), signal,
   });
   const canvas = document.createElement('canvas');
   canvas.width = format.width;
@@ -41,7 +41,7 @@ export async function exportRecap(options: RecapExport): Promise<Mp4ExportResult
   let output: Output | null = null;
   try {
     map = new Basemap(theme.map, format.width, format.height, camera(0));
-    const frames = VIDEO_SECONDS * format.frameRate;
+    const frames = journey.seconds * format.frameRate;
     output = new Output({
       format: new Mp4OutputFormat({ fastStart: 'reserve' }),
       target: new StreamTarget(new WritableStream({ write: ({ data, position }) => sink.write(data, position, signal) }), { chunked: true, chunkSize: 2 * 1024 * 1024 }),
@@ -58,7 +58,7 @@ export async function exportRecap(options: RecapExport): Promise<Mp4ExportResult
         const packets = [];
         for await (const packet of new EncodedPacketSink(track).packets()) {
           // The first AAC packet is encoder padding that sits before zero.
-          if (packet.timestamp >= 0 && packet.timestamp < VIDEO_SECONDS) packets.push(packet);
+          if (packet.timestamp >= 0 && packet.timestamp < journey.seconds) packets.push(packet);
         }
         music = { source: new EncodedAudioPacketSource('aac'), packets, config };
         output.addAudioTrack(music.source, { maximumPacketCount: packets.length });

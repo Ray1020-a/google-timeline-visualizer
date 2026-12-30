@@ -1,9 +1,8 @@
-import { distanceAt, FINALE_START, INTRO_SECONDS, pointAt } from './journey';
+import { distanceAt, INTRO_SECONDS, pointAt } from './journey';
 import type { CameraPose, CountryRecap, Journey } from './journey';
 import type { WorldPoint } from '../types';
 
 /** The places list starts here. Every soundtrack peaks on the same moment. */
-export const RECAP_AT = 24.6;
 
 export const FONT = {
   sans: '"PingFang TC","Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif',
@@ -54,9 +53,9 @@ export class Stage {
   }
 
   /** 1 while travelling, 0 on the title card and once the places list takes over. */
-  get travel(): number { return inOut((this.time - INTRO_SECONDS + 0.3) / 0.6) * (1 - inOut((this.time - FINALE_START) / 0.5)); }
+  get travel(): number { return inOut((this.time - INTRO_SECONDS + 0.3) / 0.6) * (1 - inOut((this.time - this.journey.finaleStart) / 0.5)); }
   get intro(): number { return 1 - inOut((this.time - INTRO_SECONDS + 0.5) / 0.6); }
-  get finale(): number { return inOut((this.time - RECAP_AT + 0.5) / 0.7); }
+  get finale(): number { return inOut((this.time - this.journey.recapAt + 0.5) / 0.7); }
 
   get date(): string {
     let found = this.journey.dates[0]?.date ?? '';
@@ -239,7 +238,7 @@ export class Stage {
 
   /** Reveal of one list item: all of them are up two seconds after the list opens. */
   reveal(order: number, count: number): number {
-    return ease((this.time - RECAP_AT - (order / Math.max(6, count)) * 1.9) / 0.45);
+    return ease((this.time - this.journey.recapAt - (order / Math.max(6, count)) * 1.9) / 0.45);
   }
 }
 

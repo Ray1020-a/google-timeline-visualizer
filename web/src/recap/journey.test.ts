@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseTimelineJson, selectDateRange } from '../timeline';
 import type { GeoPoint } from '../types';
-import { buildCamera, buildJourney, distanceAt, FINALE_START, INTRO_SECONDS, pointAt, VIDEO_SECONDS } from './journey';
+import { buildCamera, buildJourney, chronological, distanceAt, INTRO_SECONDS, pointAt, VIDEO_LENGTHS } from './journey';
 import { resolvePeriod } from './period';
 import { PlaceIndex } from './places';
 
@@ -107,20 +107,73 @@ describe('stops along a trip', () => {
   });
 });
 
+describe('order', () => {
+  const visits = (journey: typeof year) => journey.countries.flatMap((country) => country.places);
+  it('closes with places in the order they were reached, not by length of stay', () => {
+    const points: GeoPoint[] = [];
+    drive(points, Date.UTC(2026, 6, 1), ROAD);
+    expect(visits(buildJourney(points, find))).toEqual(ROAD.map(([name]) => name));
+  });
+  it('follows the clock when the file stores its blocks out of order', () => {
+    const points: GeoPoint[] = [];
+    drive(points, Date.UTC(2026, 6, 1), ROAD);
+    for (const point of points) point.timeZoneMissing = true;
+    // Paths first, visits after, as in exports without time zones.
+    const shuffled = [...points.filter((_, i) => i % 3 === 0), ...points.filter((_, i) => i % 3 !== 0)];
+    expect(rests(buildJourney(shuffled, find))).toEqual(ROAD.slice(1).map(([name]) => name));
+  });
+  it('keeps the recorded order when local clocks run backwards over a flight', () => {
+    const at = (hour: number, latitude: number, longitude: number): GeoPoint => ({ instant: new Date(Date.UTC(2026, 6, 1, hour)), latitude, longitude, timeZoneMissing: true });
+    const flight = [at(8, 25.03, 121.56), at(12, 25.08, 121.23), at(9, 34.05, -118.24), at(15, 34.01, -118.49)];
+    expect(chronological(flight)).toEqual(flight);
+  });
+  it('returns to towns already visited, in order', () => {
+    const points: GeoPoint[] = [];
+    const taichung = ROAD[2]; const tainan = ROAD[4]; const keelung = ROAD[0];
+    [taichung, tainan, taichung, tainan, taichung].forEach((stop, i) => drive(points, Date.UTC(2026, 0, 5 + i * 9), [keelung, stop, keelung]));
+    expect(rests(buildJourney(points, find)).filter((name) => name !== '基隆')).toEqual(['台中', '台南', '台中', '台南', '台中']);
+  });
+});
+
+describe('length', () => {
+  it('grows with the number of places and never past ninety seconds', () => {
+    const points: GeoPoint[] = [];
+    drive(points, Date.UTC(2026, 6, 1), ROAD);
+    expect(buildJourney(points, find).seconds).toBe(30);
+    expect(year.seconds).toBeGreaterThan(30);
+    expect(year.seconds).toBeLessThanOrEqual(90);
+    expect(commute.seconds).toBe(30);
+  });
+  it.each(VIDEO_LENGTHS)('fills a film of %i seconds', (seconds) => {
+    const journey = buildJourney(demo, find, seconds);
+    expect(journey.seconds).toBe(seconds);
+    expect(distanceAt(journey, journey.finaleStart)).toBeCloseTo(journey.length.at(-1)!, 12);
+    expect(journey.knots.at(-1)!.time).toBeCloseTo(journey.finaleStart, 6);
+  });
+});
+
+describe('a long film', () => {
+  it('gives its extra time to destinations instead of repeated commuting', () => {
+    const count = (journey: typeof year) => rests(journey).filter((name) => name === '台北').length;
+    expect(count(buildJourney(demo, find, 90))).toBeLessThanOrEqual(count(buildJourney(demo, find, 60)) + 1);
+    expect(rests(buildJourney(demo, find, 90)).filter((name) => name !== '台北').length).toBeGreaterThan(count(buildJourney(demo, find, 90)) * 2);
+  });
+});
+
 describe('buildJourney', () => {
   it('lists every country and place of the demo year, transit excluded', () => {
     const places = Object.fromEntries(year.countries.map((country) => [country.name, country.places]));
-    expect(Object.keys(places)).toEqual(['台灣', '香港', '中國', '德國', '日本']);
+    expect(Object.keys(places)).toEqual(['台灣', '香港', '中共國', '德國', '日本']);
     expect(places.台灣).toEqual(expect.arrayContaining(['台北', '新北', '綠島', '小琉球', '台南', '花蓮']));
     expect(places.德國).toEqual(['漢堡', '柏林']);
-    expect(places.中國).toEqual(['深圳']);
+    expect(places.中共國).toEqual(['深圳']);
   });
   it('shows the headline places while the marker is there', () => {
     const shown = year.captions.filter((caption) => !caption.moving).map((caption) => caption.text);
     expect(shown).toEqual(expect.arrayContaining(['台北', '香港', '深圳', '綠島', '小琉球', '漢堡', '柏林', '東京', '京都']));
   });
   it('only limits the recap to the chosen month', () => {
-    expect(month.countries.map((country) => country.name)).toEqual(['台灣', '香港', '中國']);
+    expect(month.countries.map((country) => country.name)).toEqual(['台灣', '香港', '中共國']);
     // The month ends on arriving home, which the film shows, so the list must have it too.
     expect(month.countries[0].places).toContain('台北');
   });
@@ -135,7 +188,7 @@ describe('buildJourney', () => {
   });
   it.each([['year', year], ['month', month], ['commuter', commute]])('covers the film with captions without gaps (%s)', (_name, journey) => {
     expect(journey.captions[0].from).toBe(0);
-    expect(journey.captions.at(-1)!.to).toBe(FINALE_START);
+    expect(journey.captions.at(-1)!.to).toBe(journey.finaleStart);
     journey.captions.slice(1).forEach((caption, i) => {
       expect(caption.from).toBeCloseTo(journey.captions[i].to, 5);
       expect(caption.to - caption.from).toBeGreaterThan(0.25);
@@ -148,11 +201,11 @@ describe('motion', () => {
   drive(road, Date.UTC(2026, 6, 1), ROAD);
   const tour = [[25.033, 121.5654], [13.7563, 100.5018], [48.8566, 2.3522], [53.5511, 9.9937], [40.7128, -74.006], [35.6762, 139.6503], [25.033, 121.5654]]
     .map(([latitude, longitude], i) => ({ instant: new Date(Date.UTC(2026, 8, 1 + i * 2)), latitude, longitude }));
-  const cases = [year, month, commute, buildJourney(road, find), buildJourney(tour, find)].flatMap((journey) => [9 / 16, 1, 16 / 9].map((aspect) => ({ journey, aspect })));
+  const cases = [year, month, commute, buildJourney(demo, find, 30), buildJourney(road, find), buildJourney(tour, find), buildJourney(tour, find, 90)].flatMap((journey) => [9 / 16, 1, 16 / 9].map((aspect) => ({ journey, aspect })));
   it('only ever moves forward, and finishes the route before the recap', () => {
     for (const journey of [year, month, commute]) {
       let previous = -1;
-      for (let t = 0; t <= VIDEO_SECONDS; t += 1 / 60) {
+      for (let t = 0; t <= journey.seconds; t += 1 / 60) {
         const at = distanceAt(journey, t);
         expect(at).toBeGreaterThanOrEqual(previous - 1e-15);
         previous = at;
@@ -163,7 +216,7 @@ describe('motion', () => {
   it('keeps the marker in frame at every moment', () => {
     for (const { journey, aspect } of cases) {
       const camera = buildCamera(journey, aspect);
-      for (let t = INTRO_SECONDS; t <= FINALE_START; t += 1 / 30) {
+      for (let t = INTRO_SECONDS; t <= journey.finaleStart; t += 1 / 30) {
         const pose = camera(t);
         const p = pointAt(journey, distanceAt(journey, t));
         expect(Math.abs(p.x - pose.x) / (pose.span * Math.max(1, aspect))).toBeLessThan(0.4);
@@ -176,7 +229,7 @@ describe('motion', () => {
   it('never jolts the camera between frames', () => {
     for (const { journey, aspect } of cases) {
       const camera = buildCamera(journey, aspect);
-      for (let t = 1 / 30; t < VIDEO_SECONDS - 1 / 30; t += 1 / 30) {
+      for (let t = 1 / 30; t < journey.seconds - 1 / 30; t += 1 / 30) {
         const [a, b, c] = [camera(t - 1 / 30), camera(t), camera(t + 1 / 30)];
         // Speed as the viewer sees it, in shares of the frame, so a steady zoom counts as steady.
         const speed = (from: typeof a, to: typeof a, axis: 'x' | 'y') => (to[axis] - from[axis]) / Math.sqrt(from.span * to.span);

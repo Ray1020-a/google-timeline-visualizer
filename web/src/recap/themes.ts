@@ -1,5 +1,5 @@
 import { countryName } from './places';
-import { RECAP_AT, FONT, Stage, clamp, ease, inOut, noise } from './stage';
+import { FONT, Stage, clamp, ease, inOut, noise } from './stage';
 import type { MapPalette } from './basemap';
 import type { RecapItem, RecapLayoutOptions } from './stage';
 
@@ -301,7 +301,7 @@ const film: Theme = {
       stamp(s.totals.join('  '), w / 2, h * 0.905, 32, 'center', w - 300 * u);
     });
     // The film gate: perforations run past while travelling, and settle for the list.
-    const band = 74 * u; c.fillStyle = '#120c08'; c.fillRect(0, 0, band, h); c.fillRect(w - band, 0, band, h); const pitch = 78 * u; const roll = ((s.time < RECAP_AT ? s.time : RECAP_AT) * 130 * u) % pitch; c.fillStyle = '#efe2c8';
+    const band = 74 * u; c.fillStyle = '#120c08'; c.fillRect(0, 0, band, h); c.fillRect(w - band, 0, band, h); const pitch = 78 * u; const roll = ((s.time < s.journey.recapAt ? s.time : s.journey.recapAt) * 130 * u) % pitch; c.fillStyle = '#efe2c8';
     for (let y = -pitch + roll; y < h + pitch; y += pitch) for (const x of [band * 0.27, w - band * 0.73]) { box(s, x, y, band * 0.46, 42 * u, 9 * u); c.fill(); }
     c.save(); c.globalAlpha = 0.13; const frame = Math.floor(s.time * 15); for (let i = 0; i < 420; i += 1) { const n = noise(i * 1.7 + frame * 13.3); c.fillStyle = n > 0.5 ? '#fff' : '#000'; c.fillRect(noise(i + frame * 3.1) * w, noise(i * 2.3 + frame * 7.7) * h, (2 + n * 3) * u, (2 + n * 3) * u); } c.globalAlpha = 0.2; const scratch = noise(frame * 0.21) * w; if (noise(frame) > 0.6) { c.fillStyle = '#fff'; c.fillRect(scratch, 0, 1.8 * u, h); } c.restore();
   },
@@ -459,7 +459,7 @@ const departures: Theme = {
     layer(s, s.finale, () => {
       veil(s, '#101214', 0.95 * s.finale); c.fillStyle = '#ffcb2e'; s.font(66 * u, FONT.sans, 800); c.letterSpacing = '0px'; s.write('✈ 已抵達', 70 * u, h * 0.09); c.fillRect(0, h * 0.13, w, 6 * u);
       const opts = recapBox(s, { side: 70, top: 0.17, bottom: 0.15, weight: 700, size: 58, headScale: 0.62, rowHeight: 1.85, gap: 0.5, pad: 0.16 }); opts.x = 70 * u; opts.w = w - 140 * u; const layout = s.layoutRecap(opts);
-      for (const item of layout.items) { const start = RECAP_AT + (item.order / Math.max(6, layout.count)) * 1.9; const age = s.time - start; if (age < 0) continue; if (item.kind === 'country') { c.fillStyle = '#ffcb2e'; s.font(item.size, FONT.sans, 700); s.write(item.text, item.x, item.y); } else { const size = item.w / ([...item.text].length * 1.16); flaps(item.text, item.x, item.y, Math.min(size, item.size), age, '#f4f4f0'); } }
+      for (const item of layout.items) { const start = s.journey.recapAt + (item.order / Math.max(6, layout.count)) * 1.9; const age = s.time - start; if (age < 0) continue; if (item.kind === 'country') { c.fillStyle = '#ffcb2e'; s.font(item.size, FONT.sans, 700); s.write(item.text, item.x, item.y); } else { const size = item.w / ([...item.text].length * 1.16); flaps(item.text, item.x, item.y, Math.min(size, item.size), age, '#f4f4f0'); } }
       c.fillStyle = '#f4f4f0'; s.fit(s.totals.join('　'), w - 140 * u, 36 * u, FONT.sans, 600); s.write(s.totals.join('　'), 70 * u, h * 0.905);
     });
   },

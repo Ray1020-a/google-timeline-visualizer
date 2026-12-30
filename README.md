@@ -34,16 +34,17 @@ Safari 16.4 or newer on iPhone/iPad or Chrome on Android/desktop. Keep the tab
 open while the video is being created. To keep the web app on your iPhone Home
 Screen, use Safari's Share menu and choose **Add to Home Screen**.
 
-## 30 秒回顧影片 / Recap videos
+## 30–90 秒回顧影片 / Recap videos
 
 [Open the recap page](https://ray1020-a.github.io/google-timeline-visualizer/).
-`/recap/` turns a Timeline file into a 30-second recap with music. The page is in
+`/recap/` turns a Timeline file into a 30 to 90 second recap with music. The page is in
 Traditional Chinese.
 
 1. 選擇 `Timeline.json`，檔案只在瀏覽器裡讀取，不會上傳。
 2. 選年度回顧、月度回顧，或指定日期。
 3. 從十個風格裡選一個：古地圖、霓虹夜行、旅行手帳、極簡白、底片時光、像素冒險、工程藍圖、黑金典藏、捷運路網、機場翻牌。
-4. 預覽後按「製作影片」，得到 MP4（9:16、1:1 或 16:9）。
+4. 影片長度預設依地點數量自動決定，也可以固定為 30、45、60、75 或 90 秒。
+5. 預覽後按「製作影片」，得到 MP4（9:16、1:1 或 16:9）。
 
 影片下方顯示目前所在的城市，台灣用通俗地名（台北、綠島、小琉球），國外用城市名（漢堡、香港、深圳），最後列出去過的國家與地點。底圖會向 OpenFreeMap 請求路線經過區域的圖磚。
 

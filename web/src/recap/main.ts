@@ -4,15 +4,17 @@ import { ImportError } from '../import-types';
 import type { TimelineScan } from '../import-types';
 import type { Mp4ExportResult } from '../mp4-sink';
 import { sweepOrphanOpfsExports } from '../opfs-storage';
+import type { GeoPoint } from '../types';
 import type { VideoAspectRatio } from '../video-format';
 import { createBrowserExportWakeLock } from '../wake-lock';
 import { Basemap, MapUnavailableError } from './basemap';
 import { exportRecap, UnsupportedVideoError } from './export';
-import { buildCamera, buildJourney, VIDEO_SECONDS } from './journey';
-import type { CameraPose, Journey } from './journey';
+import { buildCamera, buildJourney, VIDEO_LENGTHS } from './journey';
+import type { CameraPose, Journey, VideoLength } from './journey';
 import { resolvePeriod } from './period';
 import type { Period, PeriodMode } from './period';
 import { PlaceIndex } from './places';
+import type { Place } from './places';
 import { renderFrame } from './render';
 import { THEMES, themeById } from './themes';
 import type { TrackId } from './themes';
@@ -22,7 +24,7 @@ const ui = {
   drop: $('drop'), file: $<HTMLInputElement>('file'), fileName: $('file-name'), fileInfo: $('file-info'), demo: $<HTMLButtonElement>('demo'),
   settings: $<HTMLFieldSetElement>('settings'), year: $<HTMLSelectElement>('year'), month: $<HTMLSelectElement>('month'),
   start: $<HTMLInputElement>('start'), end: $<HTMLInputElement>('end'), themes: $('themes'), title: $<HTMLInputElement>('title'),
-  music: $<HTMLSelectElement>('music'), aspect: $<HTMLSelectElement>('aspect'), quality: $<HTMLSelectElement>('quality'),
+  length: $<HTMLSelectElement>('length'), music: $<HTMLSelectElement>('music'), aspect: $<HTMLSelectElement>('aspect'), quality: $<HTMLSelectElement>('quality'),
   screen: $('screen'), canvas: $<HTMLCanvasElement>('canvas'), empty: $('empty'), transport: $('transport'), play: $<HTMLButtonElement>('play'),
   seek: $<HTMLInputElement>('seek'), clock: $('clock'), export: $<HTMLButtonElement>('export'), cancel: $<HTMLButtonElement>('cancel'),
   progress: $<HTMLProgressElement>('progress'), status: $('status'), result: $('result'), video: $<HTMLVideoElement>('video'),
@@ -39,6 +41,8 @@ let file: Blob | null = null;
 let scan: TimelineScan | null = null;
 let places: Promise<PlaceIndex> | null = null;
 let period: Period | null = null;
+let points: GeoPoint[] = [];
+let finder: ((latitude: number, longitude: number) => Place | null) | null = null;
 let journey: Journey | null = null;
 let camera: ((time: number) => CameraPose) | null = null;
 let map: Basemap | null = null;
@@ -112,6 +116,15 @@ async function openFile(next: Blob, name: string): Promise<void> {
   }
 }
 
+/** Lays the chosen period out over the chosen number of seconds. */
+function planFilm(): void {
+  if (!finder || points.length === 0) return;
+  journey = buildJourney(points, finder, ui.length.value === 'auto' ? undefined : Number(ui.length.value) as VideoLength);
+  ui.length.options[0].text = ui.length.value === 'auto' ? `自動（${journey.seconds} 秒）` : '自動（依地點數量）';
+  ui.seek.max = String(journey.seconds);
+  time = 0;
+}
+
 async function loadPeriod(): Promise<void> {
   if (!file || !scan) return;
   const kind = mode();
@@ -138,8 +151,9 @@ async function loadPeriod(): Promise<void> {
       say('這段時間沒有位置紀錄。請換一段時間。', true);
       return;
     }
-    journey = buildJourney(response.result.points, (latitude, longitude) => index.find(latitude, longitude));
-    time = 0;
+    points = response.result.points;
+    finder = (latitude, longitude) => index.find(latitude, longitude);
+    planFilm();
     say('');
     ui.export.disabled = false;
     ui.empty.hidden = true;
@@ -170,7 +184,7 @@ function draw(): void {
   const pose = camera(time);
   renderFrame(ui.canvas, map.paint(pose), themeById(themeId), journey, pose, time, texts());
   ui.seek.value = String(time);
-  ui.clock.textContent = `0:${String(Math.floor(time)).padStart(2, '0')}`;
+  ui.clock.textContent = `${Math.floor(time / 60)}:${String(Math.floor(time % 60)).padStart(2, '0')}`;
   // A paused picture still has to pick up tiles that arrive late.
   clearTimeout(settleTimer);
   if (!playing) settle(0);
@@ -188,13 +202,13 @@ function settle(round: number): void {
 function loadTrack(): void {
   const id = trackId();
   if (!id) { ui.audio.removeAttribute('src'); ui.audio.load(); return; }
-  const url = asset(`audio/${id}.m4a`);
+  const url = asset(`audio/${id}-${journey?.seconds ?? 30}.m4a`);
   if (!ui.audio.src.endsWith(url)) ui.audio.src = url;
 }
 
 function play(): void {
   if (!journey) return;
-  if (time >= VIDEO_SECONDS - 0.05) time = 0;
+  if (time >= journey.seconds - 0.05) time = 0;
   playing = true;
   ui.play.textContent = '暫停';
   loadTrack();
@@ -208,14 +222,14 @@ function stop(): void {
   ui.audio.pause();
 }
 function tick(now: number): void {
-  if (!playing) return;
+  if (!playing || !journey) return;
   time = Math.max(0, (now - anchor) / 1000);
   // The picture follows the music, but only large gaps are corrected, so motion stays even.
   if (!ui.audio.paused && Math.abs(ui.audio.currentTime - time) > 0.15) {
     time = ui.audio.currentTime;
     anchor = now - time * 1000;
   }
-  if (time >= VIDEO_SECONDS) { time = VIDEO_SECONDS - 0.01; stop(); draw(); return; }
+  if (time >= journey.seconds) { time = journey.seconds - 0.01; stop(); draw(); return; }
   draw();
   requestAnimationFrame(tick);
 }
@@ -251,7 +265,7 @@ async function makeVideo(): Promise<void> {
     const track = trackId();
     let soundtrack: ArrayBuffer | null = null;
     if (track) {
-      const response = await fetch(asset(`audio/${track}.m4a`), { signal: job.signal });
+      const response = await fetch(asset(`audio/${track}-${journey.seconds}.m4a`), { signal: job.signal });
       if (!response.ok) throw new Error('soundtrack');
       soundtrack = await response.arrayBuffer();
     }
@@ -327,11 +341,13 @@ for (const input of document.querySelectorAll<HTMLInputElement>('input[name=mode
 }
 for (const input of [ui.year, ui.month, ui.start, ui.end]) input.addEventListener('change', () => { void loadPeriod(); });
 ui.title.addEventListener('input', () => { titleEdited = ui.title.value.trim() !== ''; if (!playing) draw(); });
+ui.length.append(...VIDEO_LENGTHS.map((seconds) => new Option(`${seconds} 秒`, String(seconds))));
+ui.length.addEventListener('change', () => { stop(); planFilm(); rebuildPreview(); });
 ui.aspect.addEventListener('change', () => { stop(); rebuildPreview(); });
 ui.music.addEventListener('change', () => { if (playing) { stop(); play(); } });
 ui.play.addEventListener('click', () => { if (playing) stop(); else play(); if (!playing) draw(); });
 ui.seek.addEventListener('input', () => {
-  time = Math.min(VIDEO_SECONDS - 0.01, Number(ui.seek.value));
+  time = Math.min((journey?.seconds ?? 30) - 0.01, Number(ui.seek.value));
   anchor = performance.now() - time * 1000;
   if (playing) ui.audio.currentTime = time; else draw();
 });
