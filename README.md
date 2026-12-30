@@ -36,6 +36,7 @@ Screen, use Safari's Share menu and choose **Add to Home Screen**.
 
 ## 30 秒回顧影片 / Recap videos
 
+[Open the recap page](https://ray1020-a.github.io/google-timeline-visualizer/).
 `/recap/` turns a Timeline file into a 30-second recap with music. The page is in
 Traditional Chinese.
 

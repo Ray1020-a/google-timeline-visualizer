@@ -15,11 +15,13 @@ def test_python_tile_url_encodes_the_project_key() -> None:
     )
 
 
-def test_pages_build_requires_dedicated_web_key() -> None:
+def test_pages_publishes_only_the_recap_site_without_a_carto_key() -> None:
     workflow = (ROOT / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
 
-    assert "VITE_CARTO_BASEMAP_API_KEY: ${{ secrets.CARTO_WEB_BASEMAP_API_KEY }}" in workflow
-    assert 'test -n "$VITE_CARTO_BASEMAP_API_KEY"' in workflow
+    assert "node scripts/make-recap-site.mjs" in workflow
+    assert "path: web/site" in workflow
+    assert "path: web/dist" not in workflow
+    assert "CARTO_WEB_BASEMAP_API_KEY" not in workflow
 
 
 def test_android_release_requires_dedicated_android_key() -> None:
